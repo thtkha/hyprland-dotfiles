@@ -8,7 +8,7 @@ if [[ $EUID == 0 || $(uname -m) != x86_64 || $# != 0 ]]; then
     exit 2
 fi
 for tool in pacman curl gpg git bsdtar flock unshare g++ cmake qmake6 pkg-config \
-            cosmic-term kwin_wayland dbus-daemon magick wayland-scanner; do
+            cosmic-term kwin_wayland dbus-daemon magick wayland-scanner setpriv; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 /usr/bin/python3 -IB -c 'from PIL import Image'

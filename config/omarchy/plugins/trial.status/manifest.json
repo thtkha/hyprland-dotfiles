@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "trial.status",
+  "name": "System status",
+  "version": "1.0.0",
+  "description": "Read-only network, Bluetooth, display and battery status for the trial",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "System status",
+    "description": "Connection, display, battery, CPU and memory readings",
+    "category": "System",
+    "allowMultiple": true
+  }
+}

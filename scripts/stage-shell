@@ -14,10 +14,11 @@ REVISION = "9cf54d3968224fa84cb3e8e8c326b62a0f6f4a6c"
 DIGEST = "cc9150d902ff763d5b6fd2a6ce145732867087fc4eed35a7fdcacf41cc6da370"
 REPO = Path(__file__).resolve().parents[1]
 ROOT = Path(os.environ.get("TRIAL_ROOT", Path.home()/".local/share/omarchy-shell-trial")).resolve()
-HELPERS = ("bar-text-color", "cmd-present", "hyprland-workspace-layout-current")
+HELPERS = ("weather-location", "bar-text-color", "cmd-present", "hyprland-workspace-layout-current")
 LUA = ("bootstrap", "helpers", "monitor-workspaces", "paths")
 ENABLED = {"omarchy.background", "omarchy.bar", "omarchy.menu", "omarchy.workspaces",
-           "omarchy.keyboard-layout", "omarchy.clock", "omarchy.elsewhen"}
+           "omarchy.keyboard-layout", "omarchy.clock", "omarchy.elsewhen",
+           "omarchy.weather", "omarchy.system-update"}
 
 
 def source_archive():
@@ -66,6 +67,8 @@ def prepare(tree):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(archive.extractfile(part).read())
             target.chmod(0o700 if name.startswith("bin/") else 0o600)
+    # A user-chosen city, no IP lookup, and only the local Arch update index.
+    subprocess.run(["git", "-C", tree, "apply", REPO/"scripts/shell/bar-panels.patch"], check=True)
     shell = tree/"shell"
     # Even during a config reload, unavailable services must stay undiscoverable.
     for path in (shell/"plugins").rglob("*manifest.json"):

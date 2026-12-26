@@ -110,7 +110,8 @@ def test_shell():
     check("Only the custom bar is active", active == {"thtkha.bar"})
     allowed = {"omarchy.background", "omarchy.bar", "omarchy.clock", "omarchy.elsewhen",
                "omarchy.keyboard-layout", "omarchy.workspaces", "omarchy.menu",
-               "thtkha.bar", "thtkha.media", "thtkha.tray"}
+               "omarchy.weather", "omarchy.system-update",
+               "thtkha.bar", "thtkha.media", "thtkha.tray", "thtkha.audio", "trial.status"}
     check("Only reviewed shell plugins were discovered", {p["id"] for p in plugins} == allowed)
     check("HyMission is loaded", [p["name"] for p in save("plugins", hp("plugin", "list"))] == ["hymission"])
     config_ok()
@@ -126,7 +127,6 @@ def test_shell():
           and styles["specialWorkspaceOut"]["style"] == "slide bottom")
     save("monitors", hp("monitors"))
     save("layers", hp("layers"))
-    capture("screen")
     until("Vicinae server responds", lambda: "success" in cmd(LAUNCHER, "ping").lower())
     input_event("Super_L")
     until("Super opens app search", lambda: on_screen("vicinae-zone"))
@@ -213,6 +213,60 @@ def test_tiling():
     until("Close remaining terminal", lambda: terminal_count() == 0)
 
 
+def test_bar():
+    capture("screen")
+    # Drive the actual bar on the known 1280 × 720 virtual output.
+    input_event("click", 1258, 16, 1280, 720)
+    until("Hardware status opens", lambda: on_screen("omarchy-keyboard-panel"))
+    capture("system-status")
+    input_event("Escape")
+    until("Escape dismisses hardware status", lambda: not on_screen("omarchy-keyboard-panel"))
+    input_event("click", 738, 16, 1280, 720)
+    until("Weather opens from the bar", lambda: on_screen("omarchy-keyboard-panel"))
+    capture("weather")
+    input_event("Escape")
+    until("Escape dismisses the city editor and weather", lambda: not on_screen("omarchy-keyboard-panel"))
+
+
+def test_apps():
+    home = Path.home().resolve()
+    root = Path(os.environ["TRIAL_ROOT"]).resolve()
+    check("Connected checks use a disposable profile",
+          home.parent == root/"tmp" and home.name.startswith("private-")
+          and Path(os.environ["XDG_CONFIG_HOME"]).resolve() == home/".config")
+    launcher = root/"launcher/v0.31.2/bin/vicinae"
+    check("Audio server has a default output", bool(cmd("pactl", "get-default-sink")))
+
+    def mapped(app):
+        return any(app in c["class"].lower() and c["mapped"] for c in hp("clients"))
+
+    input_event("Super_L")
+    until("Open connected application search", lambda: on_screen("vicinae-zone"))
+    for key in "chrome":
+        input_event(key)
+    capture("chrome-search")
+    input_event("Escape")
+    until("Dismiss search before launching by ID", lambda: not on_screen("vicinae-zone"))
+    cmd(launcher, "app", "launch", "google-chrome.desktop")
+    until("Vicinae opens Chrome in the virtual desktop", lambda: mapped("chrome"), timeout=15)
+    until("The Chrome launcher created its own temporary profile",
+          lambda: "Test action chrome" in (LOG/"actions.log").read_text()
+          and (home/".config/google-chrome/Default").is_dir())
+    input_event("Super+q")
+    until("Close the test browser", lambda: not mapped("chrome"))
+
+    cmd(launcher, "app", "launch", "cider.desktop")
+    until("Vicinae opens Cider", lambda: mapped("cider"), timeout=20)
+
+    def rendered():
+        # A window can be mapped even while the local web UI is blank.
+        area = capture("cider").crop((80, 140, 1200, 690))
+        return mapped("cider") and max(ImageStat.Stat(area).stddev) > 15
+    until("Cider renders content", rendered, timeout=25)
+    input_event("Super+q")
+    until("Close the test player window", lambda: not mapped("cider"))
+
+
 def test_outputs():
     for _ in range(2):
         cmd("hyprctl", "output", "create", "headless")
@@ -256,6 +310,9 @@ def test_outputs():
 def main():
     test_shell()
     test_tiling()
+    test_bar()
+    if os.environ.get("TRIAL_CONNECTED") == "1":
+        test_apps()
     test_outputs()
     shell_log = (LOG/"shell.log").read_text(errors="replace")
     check("Clean Quickshell startup", not any(text in shell_log for text in

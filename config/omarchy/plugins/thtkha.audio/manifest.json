@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "thtkha.audio",
+  "name": "My Audio",
+  "version": "1.1.0",
+  "author": "Omarchy",
+  "description": "Default output volume and mute",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "My Audio",
+    "description": "Default output volume and mute",
+    "category": "Audio",
+    "allowMultiple": false
+  },
+  "omarchy": {
+    "clonedFrom": "omarchy.audio"
+  }
+}

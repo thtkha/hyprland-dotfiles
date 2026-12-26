@@ -36,6 +36,12 @@
               "zone": "America/New_York"
             }
           ]
+        },
+        {
+          "id": "omarchy.weather"
+        },
+        {
+          "id": "omarchy.system-update"
         }
       ],
       "centerBegin": [],
@@ -54,6 +60,17 @@
         },
         {
           "id": "thtkha.tray"
+        },
+        {
+          "id": "trial.status",
+          "group": "links"
+        },
+        {
+          "id": "thtkha.audio"
+        },
+        {
+          "id": "trial.status",
+          "group": "system"
         }
       ],
       "tray": []
@@ -102,10 +119,8 @@
     "omarchy.remote-session",
     "omarchy.spacer",
     "omarchy.speedtest",
-    "omarchy.system-update",
     "omarchy.tailscale",
     "omarchy.tray",
-    "omarchy.weather",
     "omarchy.wifiqr"
   ]
 }
