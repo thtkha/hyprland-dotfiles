@@ -197,11 +197,16 @@ def test_tiling():
           state["active"] and not state["initError"] and len(state["windows"]) == 2
           and set(range(1, 6)).issubset({slot["workspace"] for slot in state["strip"]}))
     input_event("Escape")
+    until("HyMission reports that the overview closed", lambda: not hp("hymission-overview-state")["active"])
     after = capture("restored")
     def delta(a, b):
         return sum(ImageStat.Stat(ImageChops.difference(a, b)).mean)/3
+    # Dark wallpapers can be close to the terminal color. Compare the change
+    # to the residual noise of the restored scene (cursor blink, clock, hints).
+    scene_change = delta(before, overview)
+    restoration_noise = delta(before, after)
     check("Super+Tab changes the scene and Escape restores windows",
-          delta(before, overview) > 10 and delta(before, after) < delta(before, overview)/2)
+          scene_change > max(1.0, 2 * restoration_noise))
     input_event("Super+q")
     until("Close active window", lambda: terminal_count() == 1)
     input_event("Super+q")
