@@ -80,17 +80,19 @@ bind("SUPER + mouse_up", "Previous occupied workspace", hl.dsp.focus({ workspace
 
 local workspace_layouts = {}
 function o.trial_cycle_layout(monitor_name)
-  local monitor = monitor_name and hl.get_monitor(monitor_name)
-  if monitor_name and not monitor then return end
-  if monitor and not monitor.focused then hl.dispatch(hl.dsp.focus({ monitor = monitor.name })) end
-  local workspace = hl.get_active_workspace()
-  if not workspace or not workspace.id or workspace.id < 1 then return end
-  local previous_rule = workspace_layouts[workspace.id]
-  if previous_rule then previous_rule:set_enabled(false) end
-  local layout = workspace.tiled_layout == "scrolling" and "dwindle" or "scrolling"
-  workspace_layouts[workspace.id] = hl.workspace_rule({ workspace = tostring(workspace.id), layout = layout })
+  return function()
+    local monitor = monitor_name and hl.get_monitor(monitor_name)
+    if monitor_name and not monitor then return end
+    if monitor and not monitor.focused then hl.dispatch(hl.dsp.focus({ monitor = monitor.name })) end
+    local workspace = hl.get_active_workspace()
+    if not workspace or not workspace.id or workspace.id < 1 then return end
+    local previous_rule = workspace_layouts[workspace.id]
+    if previous_rule then previous_rule:set_enabled(false) end
+    local layout = workspace.tiled_layout == "scrolling" and "dwindle" or "scrolling"
+    workspace_layouts[workspace.id] = hl.workspace_rule({ workspace = tostring(workspace.id), layout = layout })
+  end
 end
-bind("SUPER + ALT + L", "Toggle workspace layout", function() o.trial_cycle_layout() end)
+bind("SUPER + ALT + L", "Toggle workspace layout", o.trial_cycle_layout())
 
 hl.on("hyprland.start", function()
   hl.exec_cmd("trial-action start")

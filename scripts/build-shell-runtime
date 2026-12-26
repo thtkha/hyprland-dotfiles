@@ -1,0 +1,114 @@
+#!/usr/bin/bash
+set -euo pipefail
+umask 077
+
+root="${TRIAL_ROOT:-$HOME/.local/share/omarchy-shell-trial}"
+if [[ "${1:-}" == --root && "$#" -eq 2 ]]; then
+    root="$2"
+elif [[ "$#" -gt 0 ]]; then
+    printf 'Usage: %s [--root PATH]\n' "$0" >&2
+    exit 2
+fi
+root=$(realpath -m -- "$root")
+repo=$(dirname -- "$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")")
+work="$root/qs-build"
+runtime="$root/qs-runtime"
+package_commit=44cd6b25d969f61279633adf571f4d8dc99b3211
+source_commit=2b4501a282689792b62e94f3fb30d8f512324fe6
+source_url=https://github.com/quickshell-mirror/quickshell.git
+patch_base="https://raw.githubusercontent.com/omacom/omarchy-pkgs/$package_commit/pkgbuilds/quickshell"
+patched_tree_diff_sha=70404fa9a35da4f5a9ff532af4fa1a1d11bf53a0a1d17b57dbe491506aad8083
+qt_version=$(/usr/bin/qmake6 -query QT_VERSION)
+
+mkdir -p -- "$work/patches" "$work/deps/packages"
+exec 9>"$work/.build.lock"
+flock 9
+
+# Stage build tools without changing the existing trial runtime.
+if [[ -d "$root/packages" ]]; then
+    for archive in "$root"/packages/*.pkg.tar.zst; do
+        if [[ -f "$archive" && ! -e "$work/deps/packages/${archive##*/}" ]]; then
+            cp --reflink=auto -- "$archive" "$work/deps/packages/"
+        fi
+    done
+fi
+"$repo/scripts/stage-arch" --root "$work/deps" cli11 ninja vulkan-headers
+deps="$work/deps/runtime/usr"
+
+if [[ ! -d "$work/source/.git" ]]; then
+    git init --quiet "$work/source"
+    git -C "$work/source" -c protocol.file.allow=never fetch \
+        --depth 1 --no-tags "$source_url" "$source_commit"
+    git -C "$work/source" checkout --quiet --detach FETCH_HEAD
+fi
+test "$(git -C "$work/source" rev-parse HEAD)" = "$source_commit"
+git -C "$work/source" fsck --strict
+
+# Patch hashes from Omarchy's pinned PKGBUILD. No packaging hooks are run.
+patches=(
+    load_qtquick_611.patch
+    quickshell-layershell-cursor.patch
+    quickshell-async-powerprofiles.patch
+)
+hashes=(
+    23b65d205d825f11a1cd8501acbc6e50250d09a6ce607e2ff8b3cf5d438bd0ce
+    a8b6ec580ff3136b37e95def6bc9c5895ceef59e5d47d30ec2d5977860b49df8
+    b446b4f4cbf375e0c4d46170c04070619d5990f1aab40bf00c1fa17db789dc88
+)
+for i in "${!patches[@]}"; do
+    patch="$work/patches/${patches[i]}"
+    if [[ ! -f "$patch" ]]; then
+        curl -q --fail --silent --show-error --location --retry 2 --max-time 40 \
+            --proto '=https' --proto-redir '=https' --output "$patch.download" "$patch_base/${patches[i]}"
+        printf '%s  %s\n' "${hashes[i]}" "$patch.download" | sha256sum --check --status
+        mv -- "$patch.download" "$patch"
+    fi
+    printf '%s  %s\n' "${hashes[i]}" "$patch" | sha256sum --check --status
+done
+if [[ -z "$(git -C "$work/source" status --porcelain)" ]]; then
+    git -C "$work/source" apply --check -- "${patches[@]/#/$work/patches/}"
+    git -C "$work/source" apply -- "${patches[@]/#/$work/patches/}"
+fi
+test -z "$(git -C "$work/source" ls-files --others --exclude-standard)"
+actual=$(git -C "$work/source" diff --binary --no-ext-diff --no-textconv --full-index \
+    --no-renames --src-prefix=a/ --dst-prefix=b/ --diff-algorithm=myers --unified=3 HEAD | sha256sum)
+if [[ "${actual%% *}" != "$patched_tree_diff_sha" ]]; then
+    printf 'The Quickshell source differs from the verified patched tree.\n' >&2
+    exit 1
+fi
+
+export PKG_CONFIG_PATH="$deps/lib/pkgconfig:$deps/share/pkgconfig"
+cmake -S "$work/source" -B "$work/build" -G Ninja -Wno-dev \
+    -DCMAKE_MAKE_PROGRAM="$deps/bin/ninja" \
+    -DCLI11_DIR="$deps/share/cmake/CLI11" \
+    -DVulkanHeaders_DIR="$deps/share/cmake/VulkanHeaders" \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE='-O2 -DNDEBUG' \
+    -DDISTRIBUTOR=Omarchy -DCRASH_HANDLER=OFF \
+    -DCMAKE_INSTALL_PREFIX=/usr -DINSTALL_QML_PREFIX=lib/qt6/qml
+cmake --build "$work/build" --parallel 4
+
+output=$(mktemp -d "$work/install.XXXXXXXX")
+trap 'if [[ -d "$output" ]]; then find "$output" -depth -delete; fi' EXIT
+DESTDIR="$output" cmake --install "$work/build" --strip
+ln -sfn -- quickshell "$output/usr/bin/qs"
+install -Dm644 -- "$work/source/LICENSE" "$output/usr/share/licenses/quickshell/LICENSE"
+printf '%s\n' "$source_commit" > "$output/revision"
+printf '%s\n' "$qt_version" > "$output/qt-version"
+report=$(ldd -r "$output/usr/bin/quickshell" 2>&1)
+if printf '%s\n' "$report" | grep -E 'not found|undefined symbol'; then
+    exit 1
+fi
+"$output/usr/bin/quickshell" --version
+if [[ -d "$runtime" && -f "$runtime/revision" && -f "$runtime/qt-version" ]]; then
+    if [[ "$(cat "$runtime/revision")" != "$source_commit" ||
+          "$(cat "$runtime/qt-version")" != "$qt_version" ]]; then
+        printf 'Existing Quickshell runtime is from a different source or Qt version.\n' >&2
+        exit 1
+    fi
+    cmp -- "$output/usr/bin/quickshell" "$runtime/usr/bin/quickshell"
+    printf 'The installed Quickshell binary matches the build at %s.\n' "$runtime"
+    exit 0
+fi
+test ! -e "$runtime"
+mv -- "$output" "$runtime"
+printf 'Quickshell runtime built with Qt %s at %s.\n' "$qt_version" "$runtime"

@@ -46,7 +46,7 @@ fi
 for bin in bin/vicinae libexec/vicinae/vicinae-server; do
     test -x "$release/$bin"
     report=$(ldd -r "$release/$bin" 2>&1)
-    if printf '%s\n' "$report" | rg 'not found|undefined symbol'; then
+    if printf '%s\n' "$report" | grep -E 'not found|undefined symbol'; then
         exit 1
     fi
 done

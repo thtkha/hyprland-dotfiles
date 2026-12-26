@@ -1,0 +1,71 @@
+#!/usr/bin/bash
+# Called only by the private desktop.
+set -euo pipefail
+umask 077
+if [[ -z ${TRIAL_ROOT:-} || -z ${TRIAL_LOG:-} || -z ${HYPRLAND_INSTANCE_SIGNATURE:-} || -z ${WAYLAND_DISPLAY:-} ||
+      ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" || ! -S "$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock" ||
+      $DBUS_SESSION_BUS_ADDRESS != "unix:path=$XDG_RUNTIME_DIR/bus" || $HOME != "$TRIAL_ROOT/"* ]]; then
+    echo 'Start this action from the isolated trial.' >&2
+    exit 2
+fi
+if [[ $TRIAL_MODE == smoke && $1 != start ]]; then
+    exec 2>> "$TRIAL_LOG/actions.log"
+    printf 'Test action %s\n' "$1" >&2
+fi
+launcher="$TRIAL_ROOT/launcher/vicinae-trial"
+shell_ipc() {
+    quickshell ipc -n -p "$OMARCHY_PATH/shell" call "$@"
+}
+notify_trial() {
+    hyprctl notify -1 3500 'rgb(ebf1c3)' "$1" >/dev/null
+}
+
+case "$1" in
+    start)
+        exec >> "$TRIAL_LOG/actions.log" 2>&1
+        mkdir "$XDG_RUNTIME_DIR/starting" || exit 0
+        if hyprctl plugin load "$TRIAL_ROOT/overview/libhymission.so" &&
+           hyprctl -j plugin list | jq -e 'any(.[]; .name | ascii_downcase == "hymission")' >/dev/null; then
+            hyprctl reload
+        else
+            notify_trial 'Overview unavailable. Super+Tab will show the desktop menu.'
+        fi
+        printf '%s\n' "$HYPRLAND_INSTANCE_SIGNATURE" > "$XDG_STATE_HOME/omarchy/background-intro.session-id"
+        unshare --user --map-current-user --net "$launcher" server >"$TRIAL_LOG/launcher.log" 2>&1 &
+        quickshell -n -p "$OMARCHY_PATH/shell" >"$TRIAL_LOG/shell.log" 2>&1 &
+        shell_pid=$!
+        printf '%s\n' "$WAYLAND_DISPLAY" "$HYPRLAND_INSTANCE_SIGNATURE" > "$XDG_RUNTIME_DIR/display.tmp"
+        mv "$XDG_RUNTIME_DIR/display.tmp" "$XDG_RUNTIME_DIR/trial-display"
+        if [[ $TRIAL_MODE == tty ]]; then
+            notify_trial 'Preview only. No screen lock. Alt+F10 exits to TTY2.'
+        fi
+        wait "$shell_pid" || true
+        notify_trial 'Shell stopped. Alt+F10 exits to TTY2.' || true
+        ;;
+    terminal) exec /usr/bin/cosmic-term --working-directory "$HOME" ;;
+    launcher) "$launcher" toggle || shell_ipc shell toggle omarchy.menu '{}' ;;
+    menu) shell_ipc shell toggle omarchy.menu '{}' ;;
+    bar)
+        flag="$XDG_STATE_HOME/omarchy/toggles/bar-off"
+        if [[ -f $flag ]]; then rm -- "$flag"; else touch "$flag"; fi
+        shell_ipc omarchy.bar syncHidden
+        ;;
+    screenshot)
+        region=$(slurp) || exit 0
+        [[ -n $region ]] || exit 0
+        image="$HOME/Pictures/Trial-$(date +%Y%m%d-%H%M%S-%N).png"
+        if [[ $TRIAL_MODE == smoke ]]; then printf '%s\n' "$region" > "$TRIAL_LOG/region"; fi
+        grim -g "$region" "$image"
+        notify_trial "Saved $image"
+        ;;
+    overview)
+        if hyprctl -j plugin list | jq -e 'any(.[]; .name | ascii_downcase == "hymission")' >/dev/null; then
+            hyprctl dispatch 'function() hl.plugin.hymission.toggle() end'
+        else
+            shell_ipc shell toggle omarchy.menu '{}'
+        fi
+        ;;
+    lock) notify_trial 'This preview has no lock screen. Alt+F10 exits to TTY2.' ;;
+    exit) hyprctl dispatch 'hl.dsp.exit()' ;;
+    *) echo 'Unknown trial action.' >&2; exit 2 ;;
+esac

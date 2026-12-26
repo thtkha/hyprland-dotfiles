@@ -1,0 +1,222 @@
+#!/usr/bin/python3 -IB
+"""Run the isolated shell on TTY2, or verify it on an invisible virtual display."""
+import argparse
+import ctypes
+from datetime import datetime
+import fcntl
+import os
+from pathlib import Path
+import pwd
+import shutil
+import signal
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+REPO = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get("TRIAL_ROOT", Path.home()/".local/share/omarchy-shell-trial")).resolve()
+BIN = ROOT/"runtime/usr"
+SHELL = ROOT/"omarchy"
+USER = pwd.getpwuid(os.getuid()).pw_name
+
+
+def check_seat():
+    if not os.isatty(0) or os.ttyname(0) != "/dev/tty2" or Path("/sys/class/tty/tty0/active").read_text().strip() != "tty2":
+        raise SystemExit("Use Ctrl+Alt+F2, log in on TTY2, then run ~/.local/bin/omarchy-trial. Use --smoke for a virtual display.")
+    sid = os.environ.get("XDG_SESSION_ID")
+    if not sid or sp.check_output(["loginctl", "show-session", sid, "-p", "Active", "--value"], text=True).strip() != "yes":
+        raise SystemExit("TTY2 requires an active local login session.")
+
+
+def configure_home(home):
+    for folder in (".config", ".local/share", ".local/state/omarchy/toggles",
+                   ".cache", "Pictures", ".local/state/omarchy/current/theme"):
+        (home/folder).mkdir(parents=True, exist_ok=True)
+    for project, location in (("hypr", ".config/hypr"), ("omarchy", ".config/omarchy"),
+                              ("theme", ".local/state/omarchy/current/theme")):
+        source = REPO/"config"/project
+        for file in source.rglob("*"):
+            if not file.is_file():
+                continue
+            target = home/location/file.relative_to(source)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.exists():
+                shutil.copyfile(file, target)
+    icons = Path.home()/".local/share/icons/Bibata-Modern-Ice"
+    link = home/".local/share/icons/Bibata-Modern-Ice"
+    if icons.is_dir() and not link.exists():
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(icons)
+    current = home/".local/state/omarchy/current"
+    if not (current/"theme.name").exists():
+        (current/"theme.name").write_text("wallpaper\n")
+    if not (current/"background").exists():
+        background = ROOT/"source/wallpaper.jpg"
+        if background.is_file():
+            shutil.copyfile(background, current/"background")
+        else:
+            sp.run(["magick", "-size", "1920x1080", "gradient:#160322-#2d1c38",
+                    "png:"+str(current/"background")], check=True)
+
+
+def make_environment(home, runtime, log, mode):
+    env = dict(HOME=home, USER=USER, LOGNAME=USER, LANG="C.UTF-8", SHELL="/bin/bash", PATH="/usr/bin",
+               XDG_CONFIG_HOME=home/".config", XDG_CACHE_HOME=home/".cache", XDG_RUNTIME_DIR=runtime,
+               XDG_DATA_HOME=home/".local/share", XDG_STATE_HOME=home/".local/state", TMPDIR=runtime,
+               XDG_SESSION_TYPE="wayland", XDG_CURRENT_DESKTOP="Hyprland", XDG_SESSION_DESKTOP="Hyprland",
+               XCURSOR_THEME="Bibata-Modern-Ice", XCURSOR_SIZE="24", XCURSOR_PATH=f"{home}/.local/share/icons:/usr/share/icons",
+               QT_QPA_PLATFORM="wayland", GDK_BACKEND="wayland", GSETTINGS_BACKEND="memory", TRIAL_ROOT=ROOT, TRIAL_REPO=REPO,
+               TRIAL_LOG=log, TRIAL_MODE=mode, OMARCHY_PATH=SHELL, HYPRLAND_NO_SD_VARS="1",
+               HYPRLAND_NO_SD_NOTIFY="1", HYPRLAND_NO_SD_TARGET="1", HYPRLAND_NO_CRASHREPORTER="1",
+               DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/bus")
+    if mode == "tty":
+        for key in ("XDG_SESSION_ID", "XDG_SEAT", "XDG_VTNR"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+    else:
+        env["DBUS_SYSTEM_BUS_ADDRESS"] = f"unix:path={runtime}/no-system-bus"
+    return {key: str(value) for key, value in env.items()}
+
+
+def wait_for(path, owner):
+    limit = time.monotonic() + 20
+    while not path.exists():
+        if owner.poll() is not None or time.monotonic() > limit:
+            raise RuntimeError(f"{owner.args[0]} did not create {path.name}")
+        time.sleep(0.08)
+
+
+def reap_children():
+    # The subreaper adopts only descendants of this invocation, including
+    # helpers detached by Quickshell. Never signal other desktop sessions.
+    children = Path(f"/proc/self/task/{os.getpid()}/children")
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        end = time.monotonic() + 3
+        sent = set()
+        while time.monotonic() < end:
+            try:
+                while os.waitpid(-1, os.WNOHANG)[0]:
+                    pass
+            except ChildProcessError:
+                return
+            for pid in map(int, children.read_text().split()):
+                if pid not in sent:
+                    try:
+                        os.kill(pid, sig)
+                    except ProcessLookupError:
+                        pass
+                    sent.add(pid)
+            time.sleep(0.04)
+    if children.read_text().strip():
+        raise RuntimeError("Some trial descendants are still exiting")
+
+
+def run(home, runtime, log, mode):
+    env = make_environment(home, runtime, log, mode)
+
+    def start(name, *command):
+        with (log/(name+".log")).open("wb") as stream:
+            return sp.Popen(command, env=env, cwd=home, stdout=stream, stderr=sp.STDOUT)
+
+    bus = start("bus", "dbus-daemon", "--nofork", "--nopidfile", "--config-file="+str(REPO/"config/session-bus.conf"),
+                "--address="+env["DBUS_SESSION_BUS_ADDRESS"])
+    wait_for(runtime/"bus", bus)
+    if mode == "smoke":
+        kwin = start("kwin", "kwin_wayland", "--virtual", "--width", "1440", "--height", "900",
+                     "--no-lockscreen", "--no-kactivities", "--no-global-shortcuts", "-s", "parent")
+        wait_for(runtime/"parent", kwin)
+        env.update(WAYLAND_DISPLAY="parent", AQ_BACKENDS="wayland")
+    env.update(PATH=f"{REPO}/bin:{SHELL}/bin:{BIN}/bin:/usr/bin", LD_LIBRARY_PATH=str(BIN/"lib"),
+               QT_PLUGIN_PATH=str(BIN/"lib/qt6/plugins"), QML_IMPORT_PATH=str(BIN/"lib/qt6/qml"),
+               XDG_DATA_DIRS=f"{BIN}/share:/usr/local/share:/usr/share")
+    qs = ROOT/"qs-runtime/usr"
+    for key, path in (("PATH", "bin"), ("LD_LIBRARY_PATH", "lib"),
+                      ("QML_IMPORT_PATH", "lib/qt6/qml"), ("QT_PLUGIN_PATH", "lib/qt6/plugins")):
+        env[key] = str(qs/path)+":"+env[key]
+    args = [BIN/"bin/Hyprland", "--config", home/".config/hypr/hyprland.lua"]
+    if mode == "check":
+        proc = start("config", *args, "--verify-config")
+        if proc.wait(timeout=20) or "config ok" not in (log/"config.log").read_text(errors="replace").lower():
+            raise RuntimeError("Hyprland configuration check failed")
+        print("Hyprland configuration OK")
+        return
+    compositor = start("hyprland", BIN/"bin/start-hyprland", "--path", args[0], "--", *args[1:])
+    wait_for(runtime/"trial-display", compositor)
+    display, signature = (runtime/"trial-display").read_text().splitlines()
+    if not display.startswith("wayland-") or "/" in display or "/" in signature or not (runtime/display).is_socket():
+        raise RuntimeError("Missing private Hyprland display")
+    env.update(WAYLAND_DISPLAY=display, HYPRLAND_INSTANCE_SIGNATURE=signature)
+    if mode == "smoke":
+        sp.run([REPO/"tests/smoke"], cwd=home, env=env, check=True, timeout=100)
+        if compositor.wait(timeout=12):
+            raise RuntimeError("Hyprland exited with an error")
+    elif compositor.wait():
+        raise RuntimeError("Hyprland exited with an error")
+
+
+def interrupted(signum, frame):
+    raise KeyboardInterrupt
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    opts = parser.add_mutually_exclusive_group()
+    for flag, text in (("tty", "start on the active TTY2 (default)"),
+                       ("check", "verify the Hyprland config without starting a desktop"),
+                       ("smoke", "exercise the desktop inside private virtual KWin")):
+        opts.add_argument("--"+flag, action="store_const", const=flag, dest="mode", help=text)
+    mode = parser.parse_args().mode or "tty"
+    if os.getuid() == 0:
+        raise SystemExit("Run as your regular user")
+    if mode == "tty":
+        check_seat()
+    for path in (BIN/"bin/Hyprland", BIN/"bin/start-hyprland", SHELL/".trial-source",
+                 ROOT/"qs-runtime/usr/bin/quickshell", ROOT/"qs-runtime/qt-version",
+                 ROOT/"overview/libhymission.so", ROOT/"launcher/vicinae-trial"):
+        if not path.is_file():
+            raise SystemExit(f"Missing {path}. Run the setup steps in {REPO}/README.md")
+    built_qt = (ROOT/"qs-runtime/qt-version").read_text().strip()
+    current_qt = sp.check_output(["/usr/bin/qmake6", "-query", "QT_VERSION"], text=True).strip()
+    if built_qt != current_qt:
+        raise SystemExit(f"Quickshell needs rebuilding for Qt {current_qt}. See {REPO}/README.md")
+    os.umask(0o077)
+    lock = (ROOT/".session.lock").open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit("Another trial session or shell build holds the session lock.")
+    if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) != 0:  # Linux PR_SET_CHILD_SUBREAPER
+        raise SystemExit("Could not enable cleanup of detached trial processes.")
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, interrupted)
+    log = ROOT/"logs"/(mode+"-"+datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+    log.mkdir(parents=True)
+    (log/"repo-revision").write_text(sp.check_output(
+        ["git", "-C", REPO, "rev-parse", "HEAD"], text=True))
+    latest = log.parent/("latest-"+mode)
+    if latest.is_symlink():
+        latest.unlink()
+    latest.symlink_to(log.name)
+    print("Trial logs in", log, flush=True)
+    (ROOT/"tmp").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=f"/run/user/{os.getuid()}", prefix="") as rd, \
+            tempfile.TemporaryDirectory(dir=ROOT/"tmp", prefix="private-") as tmp:
+        home = ROOT/"home" if mode == "tty" else Path(tmp)
+        configure_home(home)
+        try:
+            run(home, Path(rd), log, mode)
+        finally:
+            for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+                signal.signal(sig, signal.SIG_IGN)
+            reap_children()
+    print("Trial processes stopped. Private runtime removed.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, RuntimeError, sp.SubprocessError) as error:
+        sys.exit(f"Trial stopped. {error}")
+    except KeyboardInterrupt:
+        sys.exit("Trial interrupted.")
