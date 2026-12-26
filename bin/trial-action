@@ -48,7 +48,7 @@ case "$1" in
         wait "$shell_pid" || true
         notify_trial 'Shell stopped. Alt+F10 exits to TTY2.' || true
         ;;
-    terminal) exec /usr/bin/cosmic-term --working-directory "$HOME" ;;
+    terminal) exec /usr/bin/kitty --directory "$HOME" ;;
     chrome)
         shift
         profile="$HOME/.config/google-chrome"

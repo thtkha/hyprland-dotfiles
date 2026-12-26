@@ -34,6 +34,7 @@ def configure_home(home):
                    ".cache", "Pictures", ".local/state/omarchy/current/theme"):
         (home/folder).mkdir(parents=True, exist_ok=True)
     for project, location in (("hypr", ".config/hypr"), ("omarchy", ".config/omarchy"),
+                              ("kitty", ".config/kitty"),
                               ("applications", ".local/share/applications"),
                               ("theme", ".local/state/omarchy/current/theme")):
         source = REPO/"config"/project
@@ -62,7 +63,7 @@ def configure_home(home):
 
 
 def make_environment(home, runtime, log, mode, connected):
-    env = dict(HOME=home, USER=USER, LOGNAME=USER, LANG="C.UTF-8", SHELL="/bin/bash", PATH="/usr/bin",
+    env = dict(HOME=home, USER=USER, LOGNAME=USER, LANG="C.UTF-8", SHELL="/bin/bash", PATH="/usr/bin", TERMINAL="kitty",
                XDG_CONFIG_HOME=home/".config", XDG_CACHE_HOME=home/".cache", XDG_RUNTIME_DIR=runtime,
                XDG_DATA_HOME=home/".local/share", XDG_STATE_HOME=home/".local/state", TMPDIR=runtime,
                XDG_SESSION_TYPE="wayland", XDG_CURRENT_DESKTOP="Hyprland", XDG_SESSION_DESKTOP="Hyprland",

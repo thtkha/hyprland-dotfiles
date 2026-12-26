@@ -94,7 +94,7 @@ def workspace():
 
 
 def terminal_count():
-    return sum(c["class"] == "com.system76.CosmicTerm" for c in hp("clients"))
+    return sum(c["class"] == "kitty" for c in hp("clients"))
 
 
 def config_ok():
@@ -148,7 +148,13 @@ def test_shell():
     until("Super+Space opens the desktop menu", lambda: on_screen("omarchy-menu"))
     capture("menu")
     input_event("Return")
-    until("The menu launches COSMIC Terminal", lambda: terminal_count() == 1, timeout=8)
+    until("The menu launches Kitty", lambda: terminal_count() == 1, timeout=8)
+    original = hp("activewindow")["address"]
+    input_event("Ctrl+Shift+t")
+    until("Ctrl+Shift+T opens a separate Kitty window", lambda: terminal_count() == 2, timeout=8)
+    input_event("Super+q")
+    until("The original Kitty window stays open", lambda: terminal_count() == 1
+          and hp("activewindow").get("address") == original)
     input_event("Super+Return")
     until("Super+Enter launches another terminal", lambda: terminal_count() == 2, timeout=8)
 

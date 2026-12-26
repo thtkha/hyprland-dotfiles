@@ -21,10 +21,12 @@ For an eventual daily login, see [the profile and keyring checks](docs/port.md#d
 
 ## Controls
 
+Kitty uses a private [COSMIC Dark profile](config/kitty/kitty.conf) with a hidden tab bar. Ctrl + Shift + T opens a separate window. The trial copies the profile to its own home on first use and preserves later edits.
+
 | Input | Effect |
 | --- | --- |
 | Tap left Super | Toggle Vicinae application search |
-| Super + Space / Enter | Desktop menu / COSMIC Terminal |
+| Super + Space / Enter | Desktop menu / Kitty |
 | Super + Tab / Escape | Workspace overview / dismiss |
 | Super + 1 through 0 | Choose one of ten slots on the focused display |
 | Super + Shift + number | Move the active window and follow |
@@ -56,7 +58,7 @@ To build from a checkout on a compatible x86-64 Arch host, run the following in 
 scripts/setup
 ```
 
-Setup needs current Arch sync databases and keyring, base development tools, CMake, Git, Qt 6 development files, GTK4, Wayland headers and scanner, libxkbcommon, COSMIC Terminal, KWin, ImageMagick, Python, Pillow and setpriv. It uses existing system libraries and a private staging tree. The offline Vicinae check requires unprivileged user and network namespaces. Setup checks signed Arch packages, downloads pinned source or release archives, builds the native components, runs the checks and links the launcher. No system package transaction, login-manager entry or kernel change is part of setup.
+Setup needs current Arch sync databases and keyring, base development tools, CMake, Git, Qt 6 development files, GTK4, Wayland headers and scanner, libxkbcommon, Kitty, KWin, ImageMagick, Python, Pillow and setpriv. It uses existing system libraries and a private staging tree. The offline Vicinae check requires unprivileged user and network namespaces. Setup checks signed Arch packages, downloads pinned source or release archives, builds the native components, runs the checks and links the launcher. No system package transaction, login-manager entry or kernel change is part of setup.
 
 If a Qt update causes a version mismatch, close the preview, move the generated `qs-runtime` and `qs-build` directories under the trial data directory aside, then rerun setup. The plugin build checks the Hyprland commit. Review the pin and rebuild both together if Arch moves ahead.
 
