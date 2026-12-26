@@ -1,0 +1,57 @@
+# Omarchy shell trial
+
+A local Hyprland session for trying the other laptop’s desktop on stock Arch Linux. The bar, menu and workspaces use the Omarchy 4.6.1 shell. COSMIC stays on its original virtual terminal. The trial runs from a separate home and D-Bus session.
+
+## Try it on this machine
+
+1. Switch to **TTY2** with **Ctrl + Left Alt + F2**. On the Monka 3067, hold **Ctrl + Left Alt + Fn** and tap **2**.
+2. Log in as your regular user and run `~/.local/bin/omarchy-trial`.
+3. Press **Super** to search or **Super + Space** to open the desktop menu.
+4. Save any work and press **Alt + F10** to exit. Type `exit` at the TTY2 prompt to log out. Use **Ctrl + Alt + F1** to return to COSMIC on this Legion.
+
+**Keep this preview attended.** It has no locker or idle lock. Super + L displays a warning. Exiting stops applications launched from the preview, including their detached children. The terminal starts in `~/.local/share/omarchy-shell-trial/home` on the host. Its Pictures folder holds region captures.
+
+## Controls
+
+| Input | Effect |
+| --- | --- |
+| Tap left Super | Toggle Vicinae application search |
+| Super + Space / Enter | Desktop menu / COSMIC Terminal |
+| Super + Tab / Escape | Workspace overview / dismiss |
+| Super + 1 through 0 | Choose one of ten slots on the focused display |
+| Super + Shift + number | Move the active window and follow |
+| Super + Shift + Alt + number | Move the window and stay |
+| Super + Ctrl + Left / Right | Previous / next slot on this display |
+| Super + arrow / Super + Shift + arrow | Focus / swap |
+| Super + Alt + L | Switch between dwindle and scrolling |
+| Super + Alt + S / Super + S | Send to scratchpad / toggle it |
+| Super + Shift + Space / Super + Shift + S | Hide or show the bar / capture a region |
+| Super + Q / Alt + F10 | Close a window / exit the desktop |
+| Three-finger swipe | Move focus by direction |
+| Four fingers horizontally / vertically | Switch workspaces / toggle overview |
+
+[Full bindings](config/hypr/hyprland.lua) · [Gestures](config/hypr/input.lua) · [Animations](config/hypr/looknfeel.lua) · [Porting notes](docs/port.md)
+
+## Build or test
+
+For the configured machine, `bin/omarchy-trial --check` validates the Lua profile. Run `tests/verify-host` from COSMIC to exercise the shell in a private virtual KWin session and compare selected host settings before and after. Neither command switches virtual terminals.
+
+To build from a checkout on a compatible x86-64 Arch host, run the following in the repository as a regular user.
+
+```bash
+scripts/setup
+```
+
+Setup needs current Arch sync databases and keyring, base development tools, CMake, Git, Qt 6 development files, GTK4, Wayland headers and scanner, libxkbcommon, COSMIC Terminal, KWin, ImageMagick, Python and Pillow. It uses existing system libraries and a private staging tree. It requires unprivileged user and network namespaces for Vicinae. It checks signed Arch packages, downloads pinned source or release archives, builds the native components, runs the checks and links the launcher. No system package transaction, login-manager entry or kernel change is part of setup.
+
+If a Qt update causes a version mismatch, close the preview, move the generated `qs-runtime` and `qs-build` directories under the trial data directory aside, then rerun setup. The plugin build checks the Hyprland commit. Review the pin and rebuild both together if Arch moves ahead.
+
+## Data and removal
+
+All generated files live under `~/.local/share/omarchy-shell-trial/`. The Git tree contains the reviewed configuration and build scripts. Keep the private profile, wallpaper, screenshots, package archives, and binaries outside Git. A new clone uses a dark gradient until a local JPEG is present at `source/wallpaper.jpg` before the first launch.
+
+- `home/` is seeded on first TTY2 launch. Existing files are preserved on later launches. The smoke test uses a fresh temporary home.
+- `logs/latest-smoke/` and `logs/latest-tty/` point to each mode’s most recent diagnostic directory.
+- `runtime/`, `qs-runtime/`, `overview/`, `launcher/` and `omarchy/` hold the staged software. Build caches are disposable after the build completes.
+
+To disable the command, exit the trial and unlink `~/.local/bin/omarchy-trial` after confirming its target with `readlink`. Keep the Git checkout and data directory for a reversible rollback. Before deleting the data directory, inspect `home/`, `source/`, and the logs for files you want to keep. No desktop service needs disabling.
