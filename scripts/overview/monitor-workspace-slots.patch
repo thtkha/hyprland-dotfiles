@@ -1,0 +1,216 @@
+diff --git a/src/overview_controller.cpp b/src/overview_controller.cpp
+index 111c959..9063fdd 100644
+--- a/src/overview_controller.cpp
++++ b/src/overview_controller.cpp
+@@ -6931,11 +6931,11 @@ bool OverviewController::beginOverviewWorkspaceSwipeGesture(eTrackpadGestureDire
+ }
+ 
+ bool OverviewController::beginOverviewWorkspaceTransition(const PHLMONITOR& monitor, WorkspaceKey workspaceId, std::string workspaceName, PHLWORKSPACE workspace,
+-                                                         bool syntheticEmpty, WorkspaceTransitionMode mode) {
++                                                         bool syntheticEmpty, WorkspaceTransitionMode mode, bool explicitSlot) {
+     if (!monitor || !isVisible() || m_state.phase != Phase::Active)
+         return false;
+ 
+-    if (syntheticEmpty && !canCreateOverviewWorkspace(monitor))
++    if (syntheticEmpty && !explicitSlot && !canCreateOverviewWorkspace(monitor))
+         return false;
+ 
+     if (m_state.relayoutActive) {
+@@ -7004,6 +7004,7 @@ bool OverviewController::beginOverviewWorkspaceTransition(const PHLMONITOR& moni
+         .targetWorkspaceId = workspaceId,
+         .targetWorkspaceName = overrides.front().workspaceName,
+         .targetWorkspaceSyntheticEmpty = syntheticEmpty,
++        .targetWorkspaceExplicitSlot = explicitSlot,
+         .sourceState = std::move(source),
+         .targetState = std::move(target),
+         .animationFromDelta = 0.0,
+@@ -7323,7 +7324,7 @@ void OverviewController::commitOverviewWorkspaceTransition(bool followGesture) {
+     auto targetWorkspace = workspaceForKey(targetWorkspaceId);
+     if (!targetWorkspace && targetWorkspaceSyntheticEmpty) {
+         // Recheck live content: windows may close or move during the gesture.
+-        if (!canCreateOverviewWorkspace(transitionMonitor)) {
++        if (!m_workspaceTransition.targetWorkspaceExplicitSlot && !canCreateOverviewWorkspace(transitionMonitor)) {
+             clearOverviewWorkspaceTransition();
+             damageOwnedMonitors();
+             return;
+@@ -13334,7 +13335,13 @@ void OverviewController::activateStripTarget(std::size_t index) {
+         debugLog(out.str());
+     }
+ 
+-    if (!beginOverviewWorkspaceTransition(entry.monitor, entry.workspaceId, targetName, targetWorkspace, syntheticTarget, WorkspaceTransitionMode::TimedCommit)) {
++    // A numbered slot is directly addressable even when the current workspace
++    // is empty. The native plus card and swipe-to-create still use the guard.
++    const auto activeWorkspace = entry.monitor->m_activeWorkspace;
++    const bool explicitSlot = syntheticTarget && !entry.newWorkspaceSlot && activeWorkspace && workspaceKey(activeWorkspace) > 0 &&
++        getConfigInt(m_handle, "plugin:hymission:stage_empty_slots", 0) > 0;
++    if (!beginOverviewWorkspaceTransition(entry.monitor, entry.workspaceId, targetName, targetWorkspace,
++                                          syntheticTarget, WorkspaceTransitionMode::TimedCommit, explicitSlot)) {
+         if (debugLogsEnabled())
+             debugLog("[hymission] strip target transition begin failed");
+         damageOwnedMonitors();
+@@ -14948,7 +14955,17 @@ void OverviewController::buildWorkspaceStripEntries(State& state) const {
+                 workspaceIds.push_back(workspaceKey(workspace));
+         }
+ 
+-        const auto stripWorkspaceIds = expandWorkspaceStripWorkspaceIds(workspaceIds, emptyMode);
++        const auto emptySlots = getConfigInt(m_handle, "plugin:hymission:stage_empty_slots", 0);
++        const auto activeId = stripActiveWorkspace ? workspaceKey(stripActiveWorkspace) : WORKSPACE_INVALID;
++        std::vector<int64_t> otherIds;
++        if (emptySlots > 0 && activeId > 0) {
++            for (const auto& workspace : allWorkspaces) {
++                if (workspace && workspace->m_monitor.lock() != monitor)
++                    otherIds.push_back(workspaceKey(workspace));
++            }
++        }
++        const auto monitorSlots = workspaceStripMonitorSlots(workspaceIds, otherIds, activeId, emptySlots);
++        const auto stripWorkspaceIds = monitorSlots ? monitorSlots->ids : expandWorkspaceStripWorkspaceIds(workspaceIds, emptyMode);
+ 
+         std::vector<WorkspaceStripEntry> monitorEntries;
+         for (const auto rawWorkspaceId : stripWorkspaceIds) {
+@@ -14977,19 +14994,29 @@ void OverviewController::buildWorkspaceStripEntries(State& state) const {
+             }
+         }
+ 
+-        WorkspaceKey nextWorkspaceId = stripWorkspaceIds.empty() ? 1 : static_cast<WorkspaceKey>(std::max<int64_t>(stripWorkspaceIds.back(), 0) + 1);
+-        while (workspaceForKey(nextWorkspaceId))
+-            ++nextWorkspaceId;
+-
+-        monitorEntries.push_back({
+-            .monitor = monitor,
+-            .workspace = {},
+-            .workspaceId = nextWorkspaceId,
+-            .workspaceName = std::to_string(nextWorkspaceId),
+-            .syntheticEmpty = true,
+-            .newWorkspaceSlot = true,
+-            .active = false,
+-        });
++        std::optional<WorkspaceKey> nextWorkspaceId;
++        if (monitorSlots) {
++            nextWorkspaceId = monitorSlots->nextId;
++        } else {
++            auto id = stripWorkspaceIds.empty() ? 0 : std::max<int64_t>(stripWorkspaceIds.back(), 0);
++            while (id < std::numeric_limits<WorkspaceKey>::max()) {
++                if (!workspaceForKey(++id)) {
++                    nextWorkspaceId = id;
++                    break;
++                }
++            }
++        }
++        if (nextWorkspaceId) {
++            monitorEntries.push_back({
++                .monitor = monitor,
++                .workspace = {},
++                .workspaceId = *nextWorkspaceId,
++                .workspaceName = std::to_string(*nextWorkspaceId),
++                .syntheticEmpty = true,
++                .newWorkspaceSlot = true,
++                .active = false,
++            });
++        }
+ 
+         if (monitorEntries.empty())
+             continue;
+diff --git a/src/overview_controller.hpp b/src/overview_controller.hpp
+index 7813f1a..d0b742d 100644
+--- a/src/overview_controller.hpp
++++ b/src/overview_controller.hpp
+@@ -481,6 +481,7 @@ class OverviewController {
+         WorkspaceKey                           targetWorkspaceId = WORKSPACE_INVALID;
+         std::string                            targetWorkspaceName;
+         bool                                   targetWorkspaceSyntheticEmpty = false;
++        bool                                   targetWorkspaceExplicitSlot = false;
+         State                                  sourceState;
+         State                                  targetState;
+         double                                 animationFromDelta = 0.0;
+@@ -734,7 +735,7 @@ class OverviewController {
+     [[nodiscard]] bool         resolveOverviewWorkspaceTargetByStep(const PHLMONITOR& monitor, int step, WorkspaceKey& workspaceId, std::string& workspaceName,
+                                                                     PHLWORKSPACE& workspace, bool& syntheticEmpty) const;
+     [[nodiscard]] bool         beginOverviewWorkspaceTransition(const PHLMONITOR& monitor, WorkspaceKey workspaceId, std::string workspaceName, PHLWORKSPACE workspace,
+-                                                               bool syntheticEmpty, WorkspaceTransitionMode mode);
++                                                               bool syntheticEmpty, WorkspaceTransitionMode mode, bool explicitSlot = false);
+     [[nodiscard]] bool         beginExternalOverviewWorkspaceTransition(const PHLWORKSPACE& workspace);
+     [[nodiscard]] bool         startOverviewWorkspaceTransitionByStep(const PHLMONITOR& monitor, int step, WorkspaceTransitionMode mode);
+     [[nodiscard]] bool         canCreateOverviewWorkspace(const PHLMONITOR& monitor) const;
+diff --git a/src/overview_logic.cpp b/src/overview_logic.cpp
+index ddfd22a..ec34532 100644
+--- a/src/overview_logic.cpp
++++ b/src/overview_logic.cpp
+@@ -1031,6 +1031,28 @@ std::vector<int64_t> expandWorkspaceStripWorkspaceIds(const std::vector<int64_t>
+     return expanded;
+ }
+ 
++std::optional<WorkspaceStripMonitorSlots> workspaceStripMonitorSlots(
++    const std::vector<int64_t>& ownIds, const std::vector<int64_t>& otherIds, int64_t activeId, int64_t slotCount) {
++    constexpr int64_t blockSize = 10;
++    if (activeId <= 0 || slotCount <= 0)
++        return std::nullopt;
++
++    const int64_t first = activeId - (activeId - 1) % blockSize;
++    const auto lastOffset = std::min(blockSize - 1, std::numeric_limits<int64_t>::max() - first);
++    WorkspaceStripMonitorSlots result{.ids = ownIds, .nextId = std::nullopt};
++    for (int64_t offset = 0; offset <= lastOffset; ++offset) {
++        const int64_t id = first + offset;
++        if (std::ranges::find(ownIds, id) != ownIds.end() || std::ranges::find(otherIds, id) != otherIds.end())
++            continue;
++        if (offset < slotCount)
++            result.ids.push_back(id);
++        else if (!result.nextId)
++            result.nextId = id;
++    }
++    result.ids = expandWorkspaceStripWorkspaceIds(result.ids, WorkspaceStripEmptyMode::Existing);
++    return result;
++}
++
+ WorkspaceStripReservation reserveWorkspaceStripBand(const Rect& monitorArea, WorkspaceStripAnchor anchor, double thickness, double gap) {
+     const Rect monitor = clampRectSize(monitorArea);
+     const bool horizontal = isWorkspaceStripHorizontal(anchor);
+diff --git a/src/overview_logic.hpp b/src/overview_logic.hpp
+index fdab804..f5db4e2 100644
+--- a/src/overview_logic.hpp
++++ b/src/overview_logic.hpp
+@@ -257,6 +257,15 @@ struct WorkspaceSwipeProgress {
+                                                                 std::optional<GestureAxis> overflowAxis = std::nullopt);
+ [[nodiscard]] bool                 isWorkspaceStripHorizontal(WorkspaceStripAnchor anchor);
+ [[nodiscard]] std::vector<int64_t> expandWorkspaceStripWorkspaceIds(const std::vector<int64_t>& workspaceIds, WorkspaceStripEmptyMode mode);
++
++struct WorkspaceStripMonitorSlots {
++    std::vector<int64_t> ids;
++    std::optional<int64_t> nextId;
++};
++
++// Local overview follows Omarchy's ten numbered workspaces per monitor.
++[[nodiscard]] std::optional<WorkspaceStripMonitorSlots> workspaceStripMonitorSlots(
++    const std::vector<int64_t>& ownIds, const std::vector<int64_t>& otherIds, int64_t activeId, int64_t slotCount);
+ [[nodiscard]] WorkspaceStripReservation reserveWorkspaceStripBand(const Rect& monitorArea, WorkspaceStripAnchor anchor, double thickness, double gap);
+ [[nodiscard]] std::vector<Rect>    layoutWorkspaceStripSlots(const Rect& stripBand, WorkspaceStripAnchor anchor, std::size_t slotCount, double gap);
+ [[nodiscard]] std::vector<Rect>    layoutNiriWorkspaceStripSlots(const Rect& stripBand, WorkspaceStripAnchor anchor, std::size_t slotCount,
+diff --git a/tools/overview_logic_test.cpp b/tools/overview_logic_test.cpp
+index b83b1af..d829254 100644
+--- a/tools/overview_logic_test.cpp
++++ b/tools/overview_logic_test.cpp
+@@ -637,6 +637,25 @@ int main() {
+     ok &= expect(expandWorkspaceStripWorkspaceIds({}, WorkspaceStripEmptyMode::Continuous).empty(),
+                  "empty workspace id sets should stay empty");
+ 
++    auto primarySlots = workspaceStripMonitorSlots({1}, {11, 21}, 1, 5);
++    ok &= expect(primarySlots && primarySlots->ids == std::vector<int64_t>({1, 2, 3, 4, 5}) && primarySlots->nextId == 6,
++                 "the first monitor should show five slots and reserve the sixth for the plus card");
++    auto secondarySlots = workspaceStripMonitorSlots({18, 30, -1337, 18}, {14, 16, 21}, 18, 5);
++    ok &= expect(secondarySlots && secondarySlots->ids == std::vector<int64_t>({-1337, 11, 12, 13, 15, 18, 30}) &&
++                     secondarySlots->nextId == 17,
++                 "preserve real cards and exclude workspaces owned by other monitors");
++    auto thirdSlots = workspaceStripMonitorSlots({25}, {1, 11, 28}, 25, 5);
++    ok &= expect(thirdSlots && thirdSlots->ids == std::vector<int64_t>({21, 22, 23, 24, 25}) && thirdSlots->nextId == 26,
++                 "the third monitor should show its own ten-ID block");
++    auto allSlots = workspaceStripMonitorSlots({18}, {14}, 18, 100);
++    ok &= expect(allSlots && allSlots->ids == std::vector<int64_t>({11, 12, 13, 15, 16, 17, 18, 19, 20}) && !allSlots->nextId,
++                 "large requests should stay within the monitor block and omit the plus card");
++    auto finalSlots = workspaceStripMonitorSlots({}, {}, std::numeric_limits<int64_t>::max(), 10);
++    ok &= expect(finalSlots && finalSlots->ids.size() == 7 && finalSlots->ids.back() == std::numeric_limits<int64_t>::max(),
++                 "the final block should not overflow");
++    ok &= expect(!workspaceStripMonitorSlots({18}, {}, 18, 0) && !workspaceStripMonitorSlots({-1337}, {}, -1337, 5),
++                 "disabled slots and non-numbered active workspaces should use the existing behavior");
++
+     ok &= expectReservation(reserveWorkspaceStripBand({10, 20, 300, 200}, WorkspaceStripAnchor::Top, 40, 12),
+                             {
+                                 {10, 20, 300, 40},

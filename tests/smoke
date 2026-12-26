@@ -192,6 +192,10 @@ def test_tiling():
     before = capture("windows")
     input_event("Super+Tab")
     overview = capture("overview")
+    state = save("overview", hp("hymission-overview-state"))
+    check("Grid overview shows both terminals and five numbered slots",
+          state["active"] and not state["initError"] and len(state["windows"]) == 2
+          and set(range(1, 6)).issubset({slot["workspace"] for slot in state["strip"]}))
     input_event("Escape")
     after = capture("restored")
     def delta(a, b):
@@ -220,6 +224,23 @@ def test_outputs():
         until("Click slot 3 on "+m["name"], lambda: workspace() == start+2)
         input_event("Super+2")
         until("Super+2 follows focused "+m["name"], lambda: workspace() == start+1)
+    input_event("Super+Tab")
+    until("Open multi-monitor overview", lambda: hp("hymission-overview-state")["active"])
+    capture("overview-multi")
+    state = save("overview-multi", hp("hymission-overview-state"))
+    for m in monitors:
+        start = m["activeWorkspace"]["id"]
+        slots = {slot["workspace"] for slot in state["strip"] if slot["monitor"] == m["name"]}
+        check("First five slots available on "+m["name"], set(range(start, start+5)).issubset(slots))
+    target = next(item for item in state["strip"] if item["workspace"] == 13)
+    geom = target["geometry"]
+    input_event("click", round(geom["x"]+geom["width"]/2), round(geom["y"]+geom["height"]/2),
+                full_width, full_height)
+    until("Select empty workspace 13 on the second monitor",
+          lambda: any(m["name"] == monitors[1]["name"] and m["activeWorkspace"]["id"] == 13 for m in hp("monitors")))
+    if hp("hymission-overview-state")["active"]:
+        input_event("Escape")
+        until("Dismiss overview", lambda: not hp("hymission-overview-state")["active"])
     cmd("hyprctl", "output", "remove", monitors[1]["name"])
     until("Hot-unplug virtual output", lambda: desktop_ready(2))
     cmd("hyprctl", "output", "create", "headless")

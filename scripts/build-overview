@@ -9,8 +9,13 @@ hyprland_commit=11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947
 trial_root=${TRIAL_ROOT:-"${XDG_DATA_HOME:-"$HOME/.local/share"}/omarchy-shell-trial"}
 trial_root=$(realpath -e -- "$trial_root")
 runtime="$trial_root/runtime/usr"
-overview="$trial_root/overview"
-archive="$overview/source-$revision.tar.gz"
+output=${OVERVIEW_OUTPUT:-overview}
+case "$output" in
+    overview|overview-candidate) ;;
+    *) printf '%s\n' 'OVERVIEW_OUTPUT must be overview or overview-candidate.' >&2; exit 2 ;;
+esac
+overview="$trial_root/$output"
+archive="$trial_root/overview/source-$revision.tar.gz"
 jobs=${OVERVIEW_JOBS:-4}
 
 if (( EUID == 0 )) || [[ ! $jobs =~ ^[1-9][0-9]*$ ]]; then
@@ -23,7 +28,7 @@ if [[ ! -x "$runtime/bin/Hyprland" || ! -f "$runtime/share/pkgconfig/hyprland.pc
 fi
 
 runtime=$(realpath -e -- "$runtime")
-install -d "$overview"
+install -d "$overview" "$trial_root/overview"
 exec 9>"$overview/.build.lock"
 flock -x 9
 scratch=$(mktemp -d "$overview/build-work.XXXXXXXX")
@@ -38,6 +43,9 @@ printf '%s  %s\n' "$digest" "$archive" | sha256sum --check
 # Use a clean extraction of the verified sources for each build.
 install -d "$scratch/source"
 bsdtar -xf "$archive" --no-same-owner --no-same-permissions --strip-components=1 -C "$scratch/source"
+script_directory=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+git -C "$scratch/source" -c core.hooksPath=/dev/null apply --check "$script_directory/overview/monitor-workspace-slots.patch"
+git -C "$scratch/source" -c core.hooksPath=/dev/null apply "$script_directory/overview/monitor-workspace-slots.patch"
 
 # The staging helper makes Arch pkg-config metadata relocatable. The system
 # directories supply the remaining dependencies, including GTK and GLib.
