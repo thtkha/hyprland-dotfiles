@@ -31,7 +31,13 @@ case "$1" in
             notify_trial 'Overview unavailable. Super+Tab will show the desktop menu.'
         fi
         printf '%s\n' "$HYPRLAND_INSTANCE_SIGNATURE" > "$XDG_STATE_HOME/omarchy/background-intro.session-id"
-        unshare --user --map-current-user --net "$launcher" server >"$TRIAL_LOG/launcher.log" 2>&1 &
+        # A network namespace with no loopback also breaks Cider's local UI.
+        # Only the offline smoke test needs this restriction.
+        if [[ $TRIAL_CONNECTED == 1 ]]; then
+            "$launcher" server >"$TRIAL_LOG/launcher.log" 2>&1 &
+        else
+            unshare --user --map-current-user --net "$launcher" server >"$TRIAL_LOG/launcher.log" 2>&1 &
+        fi
         quickshell -n -p "$OMARCHY_PATH/shell" >"$TRIAL_LOG/shell.log" 2>&1 &
         shell_pid=$!
         printf '%s\n' "$WAYLAND_DISPLAY" "$HYPRLAND_INSTANCE_SIGNATURE" > "$XDG_RUNTIME_DIR/display.tmp"
@@ -43,6 +49,15 @@ case "$1" in
         notify_trial 'Shell stopped. Alt+F10 exits to TTY2.' || true
         ;;
     terminal) exec /usr/bin/cosmic-term --working-directory "$HOME" ;;
+    chrome)
+        shift
+        profile="$HOME/.config/google-chrome"
+        [[ $XDG_CONFIG_HOME == "$HOME/.config" && $(realpath -m "$profile") == "$profile" ]] || exit 2
+        if [[ $TRIAL_MODE == smoke ]]; then
+            set -- --no-first-run --no-default-browser-check --disable-background-networking --disable-sync about:blank
+        fi
+        exec /usr/bin/google-chrome-stable --user-data-dir="$profile" "$@"
+        ;;
     launcher) "$launcher" toggle || shell_ipc shell toggle omarchy.menu '{}' ;;
     menu) shell_ipc shell toggle omarchy.menu '{}' ;;
     bar)

@@ -2,6 +2,11 @@
 # Compare selected host state before and after the nested desktop test.
 set -euo pipefail
 umask 077
+mode=${1:---smoke}
+if (( $# > 1 )) || [[ $mode != --smoke && $mode != --smoke-apps ]]; then
+    echo 'Usage: tests/verify-host [--smoke|--smoke-apps]' >&2
+    exit 2
+fi
 repo=$(dirname -- "$(dirname -- "$(realpath -- "$0")")")
 root=$(realpath -e -- "$HOME/.local/share/omarchy-shell-trial")
 work=$(mktemp -d "$root/tmp/verify.XXXXXXXX")
@@ -22,7 +27,7 @@ snapshot() {
 
 snapshot "$work/before"
 status=0
-"$repo/bin/omarchy-trial" --smoke || status=$?
+"$repo/bin/omarchy-trial" "$mode" || status=$?
 snapshot "$work/after"
 for item in desktop cosmic-pids files packages; do
     if ! cmp -s -- "$work/before/$item" "$work/after/$item"; then

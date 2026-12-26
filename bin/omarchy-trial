@@ -34,6 +34,7 @@ def configure_home(home):
                    ".cache", "Pictures", ".local/state/omarchy/current/theme"):
         (home/folder).mkdir(parents=True, exist_ok=True)
     for project, location in (("hypr", ".config/hypr"), ("omarchy", ".config/omarchy"),
+                              ("applications", ".local/share/applications"),
                               ("theme", ".local/state/omarchy/current/theme")):
         source = REPO/"config"/project
         for file in source.rglob("*"):
@@ -60,7 +61,7 @@ def configure_home(home):
                     "png:"+str(current/"background")], check=True)
 
 
-def make_environment(home, runtime, log, mode):
+def make_environment(home, runtime, log, mode, connected):
     env = dict(HOME=home, USER=USER, LOGNAME=USER, LANG="C.UTF-8", SHELL="/bin/bash", PATH="/usr/bin",
                XDG_CONFIG_HOME=home/".config", XDG_CACHE_HOME=home/".cache", XDG_RUNTIME_DIR=runtime,
                XDG_DATA_HOME=home/".local/share", XDG_STATE_HOME=home/".local/state", TMPDIR=runtime,
@@ -70,6 +71,15 @@ def make_environment(home, runtime, log, mode):
                TRIAL_LOG=log, TRIAL_MODE=mode, OMARCHY_PATH=SHELL, HYPRLAND_NO_SD_VARS="1",
                HYPRLAND_NO_SD_NOTIFY="1", HYPRLAND_NO_SD_TARGET="1", HYPRLAND_NO_CRASHREPORTER="1",
                DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/bus")
+    # Keep a private session bus and desktop. Share the user's existing audio
+    # sockets only for live sessions and explicit application tests.
+    env["TRIAL_CONNECTED"] = "1" if connected else "0"
+    if connected:
+        audio_root = Path("/run/user")/str(os.getuid())
+        if (audio_root/"pipewire-0").is_socket():
+            env["PIPEWIRE_RUNTIME_DIR"] = audio_root
+        if (audio_root/"pulse/native").is_socket():
+            env["PULSE_SERVER"] = "unix:"+str(audio_root/"pulse/native")
     if mode == "tty":
         for key in ("XDG_SESSION_ID", "XDG_SEAT", "XDG_VTNR"):
             if key in os.environ:
@@ -112,8 +122,8 @@ def reap_children():
         raise RuntimeError("Some trial descendants are still exiting")
 
 
-def run(home, runtime, log, mode):
-    env = make_environment(home, runtime, log, mode)
+def run(home, runtime, log, mode, connected):
+    env = make_environment(home, runtime, log, mode, connected)
 
     def start(name, *command):
         with (log/(name+".log")).open("wb") as stream:
@@ -166,7 +176,10 @@ def main():
                        ("check", "verify the Hyprland config without starting a desktop"),
                        ("smoke", "exercise the desktop inside private virtual KWin")):
         opts.add_argument("--"+flag, action="store_const", const=flag, dest="mode", help=text)
-    mode = parser.parse_args().mode or "tty"
+    opts.add_argument("--smoke-apps", action="store_const", const="apps", dest="mode",
+                      help="also open Cider and trial Chrome in a temporary home with network and audio")
+    requested = parser.parse_args().mode or "tty"
+    mode = "smoke" if requested == "apps" else requested
     if os.getuid() == 0:
         raise SystemExit("Run as your regular user")
     if mode == "tty":
@@ -205,7 +218,7 @@ def main():
         home = ROOT/"home" if mode == "tty" else Path(tmp)
         configure_home(home)
         try:
-            run(home, Path(rd), log, mode)
+            run(home, Path(rd), log, mode, requested in ("tty", "apps"))
         finally:
             for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
                 signal.signal(sig, signal.SIG_IGN)

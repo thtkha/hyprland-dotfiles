@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Google Chrome (Trial profile)
+Comment=Separate preview data. Your regular profile stays in your normal login session.
+Icon=google-chrome
+TryExec=/usr/bin/google-chrome-stable
+Exec=trial-action chrome %U
+Terminal=false
+StartupWMClass=Google-chrome
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
