@@ -1,0 +1,179 @@
+#!/usr/bin/python3
+"""Stage signed Arch packages into the trial's private runtime."""
+import argparse
+import base64
+import concurrent.futures
+import fcntl
+import hashlib
+import itertools
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+
+PACKAGES = (
+    "hyprland", "quickshell", "qt6-wayland", "inotify-tools",
+    "jq", "socat", "grim", "slurp", "wtype", "gtk4-layer-shell",
+    "hyprland-protocols",
+)
+KEYRING = Path("/etc/pacman.d/gnupg")
+RUNTIME_FORMAT = 1
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def package_plan(targets):
+    output = subprocess.check_output(
+        ["/usr/bin/pacman", "-Sp", "--needed", "--print-format", "%r %n %v %f %l %h %g", "--", *targets],
+        text=True,
+    )
+    plan = []
+    for line in output.splitlines():
+        repo, name, version, filename, url, checksum, armored = line.split()
+        if repo not in {"core", "extra", "multilib"}:
+            raise RuntimeError(f"Package {name} is from unofficial repository {repo}")
+        if not re.fullmatch(r"[a-z0-9][A-Za-z0-9@._:+-]*\.pkg\.tar\.[a-z0-9]+", filename):
+            raise RuntimeError(f"Invalid archive filename for {name}")
+        if not re.fullmatch(r"[0-9a-f]{64}", checksum):
+            raise RuntimeError(f"Missing SHA-256 metadata for {name}")
+        base64.b64decode(armored, validate=True)
+        plan.append(dict(repository=repo, name=name, version=version, filename=filename,
+                         url=url, sha256=checksum, signature=armored))
+    return plan
+
+
+def fetch(package, workspace, cache, keyring):
+    name = package["name"]
+    filename = package["filename"]
+    cached = cache / filename
+    archive = workspace / filename
+    signature = workspace / (filename + ".sig")
+    for candidate in (cached, Path("/var/cache/pacman/pkg") / filename):
+        if candidate.is_file() and sha256(candidate) == package["sha256"]:
+            shutil.copyfile(candidate, archive)
+            break
+    else:
+        repo = package["repository"]
+        primary = package["url"]
+        fallbacks = [
+            f"https://geo.mirror.pkgbuild.com/{repo}/os/{os.uname().machine}/{filename}",
+            f"https://archive.archlinux.org/packages/{name[0]}/{name}/{filename}",
+        ]
+        for url in dict.fromkeys([primary, *fallbacks]):
+            if not url.startswith("https://"):
+                continue
+            command = ["/usr/bin/curl", "-q", "--fail", "--silent", "--show-error", "--location",
+                       "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "6",
+                       "--max-time", "75", "--output", str(archive), url]
+            if subprocess.run(command).returncode == 0 and sha256(archive) == package["sha256"]:
+                break
+        else:
+            raise RuntimeError(f"Could not download a matching archive for {name}")
+    signature.write_bytes(base64.b64decode(package["signature"], validate=True))
+    result = subprocess.run(
+        ["/usr/bin/gpg", "--homedir", str(keyring), "--batch", "--no-auto-key-retrieve",
+         "--no-auto-check-trustdb", "--status-fd=1", "--verify", str(signature), str(archive)],
+        capture_output=True, text=True,
+    )
+    statuses = {line.split()[1] for line in result.stdout.splitlines() if line.startswith("[GNUPG:] ")}
+    # KEYEXPIRED can refer to an unrelated subkey. EXPKEYSIG identifies the signer.
+    invalid = {"BADSIG", "ERRSIG", "REVKEYSIG", "EXPKEYSIG", "EXPSIG"}
+    if (result.returncode or "VALIDSIG" not in statuses
+        or not statuses & {"TRUST_FULLY", "TRUST_ULTIMATE"} or statuses & invalid):
+        raise RuntimeError(f"Signature for {name} did not verify with the installed Arch keyring\n{result.stderr}")
+    print(f"Verified {name} {package['version']}", flush=True)
+    return archive, signature
+
+
+def runtime_path(root):
+    runtime = root / "runtime"
+    if runtime.is_symlink():
+        target = runtime.resolve()
+        if target.parent != root or not target.name.startswith("runtime-"):
+            raise RuntimeError(f"Unexpected runtime symlink at {runtime}")
+    elif runtime.exists():
+        raise RuntimeError(f"Unexpected runtime directory at {runtime}")
+    return runtime
+
+
+def relocate(tree):
+    """Make staged links and pkg-config paths resolve inside the runtime."""
+    for path in (tree / "usr").rglob("*"):
+        if path.is_symlink():
+            target = path.readlink()
+            if target.is_absolute() and (tree / target.relative_to("/")).exists():
+                path.unlink()
+                path.symlink_to(os.path.relpath(tree / target.relative_to("/"), path.parent))
+    for directory in ("lib", "share"):
+        for path in (tree / "usr" / directory / "pkgconfig").glob("*.pc"):
+            original = path.read_text()
+            relocated = re.sub(r"^(\w+=)/usr(?=/|$)", r"\1${pcfiledir}/../..",
+                               original, flags=re.MULTILINE)
+            if relocated != original:
+                path.write_text(relocated)
+
+
+def stage(root, targets):
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    cache = root / "packages"
+    cache.mkdir(mode=0o700, exist_ok=True)
+    with (root / ".stage-arch.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        runtime = runtime_path(root)
+        plan = package_plan(targets)
+        fingerprint = hashlib.sha256(
+            json.dumps([RUNTIME_FORMAT, plan], sort_keys=True).encode()
+        ).hexdigest()[:20]
+        generation = root / f"runtime-{fingerprint}"
+        manifest = generation / "packages.json"
+        if not generation.exists():
+            with tempfile.TemporaryDirectory(prefix="stage-arch-", dir=root) as temp:
+                workspace = Path(temp)
+                keyring = workspace / "keyring"
+                keyring.mkdir(mode=0o700)
+                for name in ("pubring.gpg", "trustdb.gpg"):
+                    shutil.copyfile(KEYRING / name, keyring / name)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                    archives = list(pool.map(fetch, plan, itertools.repeat(workspace),
+                                             itertools.repeat(cache), itertools.repeat(keyring)))
+                tree = workspace / "runtime"
+                tree.mkdir()
+                for archive, signature in archives:
+                    subprocess.run(
+                        ["/usr/bin/bsdtar", "-xf", str(archive), "-C", str(tree),
+                         "--no-same-owner", "--no-same-permissions", "--include", "usr/*"],
+                        check=True,
+                    )
+                    archive.replace(cache / archive.name)
+                    signature.replace(cache / signature.name)
+                relocate(tree)
+                (tree / manifest.name).write_text(json.dumps(plan, indent=2) + "\n")
+                tree.rename(generation)
+        elif json.loads(manifest.read_text()) != plan:
+            raise RuntimeError(f"Unexpected package manifest in {generation}")
+        with tempfile.TemporaryDirectory(prefix="publish-runtime-", dir=root) as temp:
+            link = Path(temp) / "runtime"
+            link.symlink_to(generation.name)
+            link.replace(runtime)
+        print(f"Staged {len(plan)} signed Arch packages in {runtime}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path(os.environ.get(
+        "TRIAL_ROOT", Path.home() / ".local/share/omarchy-shell-trial")))
+    parser.add_argument("packages", nargs="*", help="additional official Arch package names")
+    args = parser.parse_args()
+    os.umask(stat.S_IRWXG | stat.S_IRWXO)
+    stage(args.root.expanduser().resolve(), list(dict.fromkeys((*PACKAGES, *args.packages))))
+
+
+if __name__ == "__main__":
+    main()

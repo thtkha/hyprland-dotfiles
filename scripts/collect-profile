@@ -1,0 +1,89 @@
+#!/usr/bin/python3 -IB
+"""Read only selected files from the user's Omarchy installation via SSH."""
+import argparse
+import io
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import tarfile
+
+plugins = ('agents', 'audio', 'bar', 'indicators', 'lock', 'media', 'notifications', 'tray')
+conf = ['.config/hypr/'+n+'.lua' for n in ('bindings','input','looknfeel')]
+conf += ['.config/omarchy/shell.json','.config/omarchy/shell.toml']
+conf += ['.local/state/omarchy/current/theme/'+n for n in ('colors.toml','hyprland.lua','shell.toml','icons.theme')]
+conf += ['.local/state/omarchy/toggles/hypr/'+n+'.lua' for n in ('bar-glassy','window-opaque','flags')]
+src = r"""
+from pathlib import Path
+import io,sys,tarfile
+home=Path.home().resolve()
+paths=[home/f for f in manifest['files']]
+for name in manifest['plugins']:
+    root=home/'.config/omarchy/plugins'/('thtkha.'+name)
+    assert root.is_dir() and root.resolve()==root
+    paths.extend(p for p in sorted(root.rglob('*')) if p.suffix in ('.js','.qml','.svg','.md') or p.name.endswith('manifest.json'))
+with tarfile.open(fileobj=sys.stdout.buffer,mode='w|gz') as archive:
+    for p in paths:
+        if not p.exists() and 'toggles' in p.parts:continue
+        assert p.is_file() and p.resolve()==p and p.stat().st_size<1024*1024
+        data=p.read_bytes()
+        data.decode('utf-8')
+        info=tarfile.TarInfo(str(p.relative_to(home)))
+        info.size=len(data)
+        archive.addfile(info,io.BytesIO(data))
+    if manifest['wallpaper']:
+        p=(home/'.local/state/omarchy/current/background').resolve()
+        assert p.is_relative_to(home/'.local/state/omarchy/current/theme/backgrounds') or p.is_relative_to(home/'.config/omarchy/themes/wallpaper/backgrounds')
+        assert p.is_file() and p.stat().st_size<20*1024*1024
+        data=p.read_bytes()
+        assert data.startswith(b'\xff\xd8\xff')
+        info=tarfile.TarInfo('wallpaper.jpg')
+        info.size=len(data)
+        archive.addfile(info,io.BytesIO(data))
+"""
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('host')
+    parser.add_argument('--socket')
+    parser.add_argument('--wallpaper',action='store_true',help='Include the current local JPEG background in private staging')
+    parser.add_argument('--dest',type=Path,required=True,help='New or empty private directory')
+    args=parser.parse_args()
+    if not re.fullmatch(r'[a-zA-Z0-9._]+@[a-zA-Z0-9._-]+',args.host):parser.error('expected user@host')
+    out=args.dest.resolve()
+    out.mkdir(mode=0o700,parents=True,exist_ok=True)
+    if any(out.iterdir()):parser.error('choose an empty directory')
+    os.umask(0o077)
+    cmd=['ssh','-T','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','UpdateHostKeys=no']
+    if args.socket:cmd+=['-S',args.socket,'-o','BatchMode=yes']
+    cmd+=[args.host,'/usr/bin/python3 -IB -']
+    inp='manifest='+repr(dict(files=conf,plugins=plugins,wallpaper=args.wallpaper))+'\n'+src
+    data=subprocess.run(cmd,input=inp.encode(),stdout=subprocess.PIPE,check=True,timeout=150).stdout
+    allow=set(conf)
+    if args.wallpaper:allow.add('wallpaper.jpg')
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        files={}
+        for el in archive:
+            parts=PurePosixPath(el.name).parts
+            if len(files)>240 or not el.isfile() or not parts or '..' in parts or el.size>20*1024*1024:
+                raise ValueError('unsafe archive entry')
+            if el.name not in allow:
+                if parts[:3]!=('.config','omarchy','plugins') or len(parts)<5 or parts[3] not in ('thtkha.'+x for x in plugins):
+                    raise ValueError('unexpected path')
+                if not el.name.endswith(('.js','.qml','.svg','.md','manifest.json')):raise ValueError('unexpected file type')
+            blob=archive.extractfile(el).read()
+            if el.name!='wallpaper.jpg':
+                if b'\x00' in blob or re.search(rb'-----BEGIN [A-Z ]*PRIVATE KEY|\b(?:AKIA[A-Z0-9]{16}|ghp_[A-Za-z0-9]{32,}|sk-[A-Za-z0-9_-]{32,})\b',blob):
+                    raise ValueError('sensitive or non-text content in '+el.name)
+                blob.decode('utf-8')
+            files[el.name]=blob
+        for group in plugins:
+            ident='thtkha.'+group
+            assert json.loads(files['.config/omarchy/plugins/'+ident+'/manifest.json'])['id']==ident
+        for name,blob in files.items():
+            dest=out/name
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            with dest.open('xb') as f:f.write(blob)
+        print('Staged',len(files),'reviewable files in',out)
+if __name__=='__main__':main()

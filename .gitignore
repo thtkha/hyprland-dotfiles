@@ -1,0 +1,23 @@
+# Local state and build products stay outside the working tree.
+.omx/
+.env
+.env.*
+*.key
+*.pem
+*.tar.*
+*.pkg.*
+*.sig
+*.so
+*.log
+__pycache__/
+*.pyc
+/build/
+/tmp/
+/source/
+/upstream/
+/runtime*/
+/home/
+/packages/
+/logs/
+/wallpaper.*
+/*.bundle
