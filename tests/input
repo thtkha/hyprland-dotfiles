@@ -1,0 +1,42 @@
+#!/usr/bin/bash
+# Inject input into the compositor started by omarchy-trial --smoke.
+set -euo pipefail
+
+refuse() {
+    printf '%s\n' 'Input is only available from a live virtual trial.' >&2
+    exit 2
+}
+
+umask 077
+runtime=${XDG_RUNTIME_DIR:-}
+display=${WAYLAND_DISPLAY:-}
+signature=${HYPRLAND_INSTANCE_SIGNATURE:-}
+[[ ${TRIAL_MODE:-} == smoke && -O "$runtime" && ! -L "$runtime" ]] || refuse
+[[ "$runtime" =~ ^/run/user/$(id -u)/[a-zA-Z0-9._-]+$ && "$runtime" == "$(realpath -e -- "$runtime")" ]] || refuse
+[[ "$display" =~ ^wayland-[0-9]+$ && "$signature" =~ ^[a-zA-Z0-9_]+$ ]] || refuse
+[[ -S "$runtime/parent" && -O "$runtime/parent" && ! -L "$runtime/parent" ]] || refuse
+[[ -S "$runtime/$display" && -O "$runtime/$display" && ! -L "$runtime/$display" ]] || refuse
+[[ -S "$runtime/hypr/$signature/.socket.sock" && -O "$runtime/hypr/$signature/.socket.sock" ]] || refuse
+[[ -f "$runtime/trial-display" && -O "$runtime/trial-display" && ! -L "$runtime/trial-display" ]] || refuse
+mapfile -t record <"$runtime/trial-display"
+[[ ${#record[@]} == 2 && ${record[0]} == "$display" && ${record[1]} == "$signature" ]] || refuse
+[[ ${DBUS_SESSION_BUS_ADDRESS:-} == "unix:path=$runtime/bus" && -S "$runtime/bus" ]] || refuse
+
+test_dir=$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")
+build="$runtime/input-build"
+mkdir -p -- "$build"
+(
+    flock 9
+    if [[ ! -x "$build/trial-input" ]]; then
+        for protocol in virtual-keyboard-unstable-v1 wlr-virtual-pointer-unstable-v1; do
+            wayland-scanner client-header "$test_dir/input-protocols/$protocol.xml" "$build/$protocol.h"
+            wayland-scanner private-code "$test_dir/input-protocols/$protocol.xml" "$build/$protocol.c"
+        done
+        cc -std=c17 -O2 -Wall -Wextra -Werror -I"$build" "$test_dir/input.c" "$build/"*.c \
+            $(pkg-config --cflags --libs wayland-client xkbcommon) -o "$build/trial-input-compile"
+        mv -- "$build/trial-input-compile" "$build/trial-input"
+    fi
+) 9>"$build/.lock"
+
+# The guard selects one absolute socket and overrides inherited socket FDs.
+exec env -u WAYLAND_SOCKET timeout 5s "$build/trial-input" "$runtime/$display" "$@"

@@ -1,0 +1,257 @@
+#!/usr/bin/python3 -IB
+"""Exercise the actual windows, IPC and bindings on a disposable Wayland seat."""
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import time
+
+from PIL import Image, ImageChops, ImageStat
+
+LOG = Path(os.environ["TRIAL_LOG"])
+RUN = Path(os.environ["XDG_RUNTIME_DIR"])
+INPUT = Path(os.environ["TRIAL_REPO"])/"tests/input"
+SHELL = Path(os.environ["OMARCHY_PATH"])/"shell"
+LAUNCHER = Path(os.environ["TRIAL_ROOT"])/"launcher/vicinae-trial"
+if os.environ.get("TRIAL_MODE") != "smoke" or not (RUN/"parent").is_socket():
+    sys.exit("Run this only through omarchy-trial --smoke")
+
+
+def cmd(*args, timeout=5):
+    return sp.check_output(args, text=True, timeout=timeout, stderr=sp.PIPE).strip()
+
+
+def hp(*args):
+    return json.loads(cmd("hyprctl", "-j", *args))
+
+
+def ipc(*args):
+    return cmd("quickshell", "ipc", "-n", "-p", SHELL, "call", "shell", *args)
+
+
+def save(name, value):
+    (LOG/(name+".json")).write_text(json.dumps(value, indent=2)+"\n")
+    return value
+
+
+def check(description, condition):
+    if not condition:
+        raise RuntimeError(description)
+    print("ok  "+description, flush=True)
+
+
+def until(description, condition, timeout=5):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            if condition():
+                check(description, True)
+                return
+        except (sp.CalledProcessError, json.JSONDecodeError):
+            pass
+        time.sleep(0.10)
+    raise RuntimeError("Timed out checking "+description)
+
+
+def input_event(*args):
+    sp.run([INPUT, *map(str, args)], check=True, timeout=8)
+
+
+def capture(name):
+    time.sleep(0.4)
+    path = LOG/(name+".png")
+    cmd("grim", path)
+    with Image.open(path) as image:
+        return image.convert("RGB")
+
+
+def on_screen(namespace):
+    return any(layer["namespace"] == namespace
+               for output in hp("layers").values()
+               for layers in output["levels"].values() for layer in layers)
+
+
+def desktop_ready(count):
+    screens, surfaces = hp("monitors"), hp("layers")
+    if len(screens) != count or len(surfaces) != count:
+        return False
+    for monitor in screens:
+        if monitor["name"] not in surfaces or monitor["reserved"][1] != 32:
+            return False
+        groups = surfaces[monitor["name"]]["levels"].values()
+        entries = [item for group in groups for item in group]
+        bars = [w for w in entries if w["namespace"] == "omarchy-bar"]
+        if len(bars) != 1 or bars[0]["h"] != 32 or bars[0]["w"] != monitor["width"]:
+            return False
+        if sum(w["namespace"] == "omarchy-background" for w in entries) != 1:
+            return False
+    return True
+
+
+def workspace():
+    return hp("activeworkspace")["id"]
+
+
+def terminal_count():
+    return sum(c["class"] == "com.system76.CosmicTerm" for c in hp("clients"))
+
+
+def config_ok():
+    errors = save("configerrors", hp("configerrors"))
+    check("Hyprland config clean", not any(str(e).strip() for e in errors))
+
+
+def test_shell():
+    until("Quickshell answers IPC", lambda: ipc("ping") == "ok", timeout=12)
+    until("Custom bar and wallpaper mapped", lambda: desktop_ready(1), timeout=10)
+    plugins = save("shell-plugins", json.loads(ipc("listPlugins")))
+    active = {p["id"] for p in plugins if p["active"]}
+    check("Only the custom bar is active", active == {"thtkha.bar"})
+    allowed = {"omarchy.background", "omarchy.bar", "omarchy.clock", "omarchy.elsewhen",
+               "omarchy.keyboard-layout", "omarchy.workspaces", "omarchy.menu",
+               "thtkha.bar", "thtkha.media", "thtkha.tray"}
+    check("Only reviewed shell plugins were discovered", {p["id"] for p in plugins} == allowed)
+    check("HyMission is loaded", [p["name"] for p in save("plugins", hp("plugin", "list"))] == ["hymission"])
+    config_ok()
+    binds = save("binds", hp("binds"))
+    keys = {(b["key"], b["keycode"], b["modmask"], b["submap"]) for b in binds}
+    check(f"{len(binds)} distinct shortcuts", len(keys) == len(binds) and len(binds) >= 83)
+    animations = save("animations", hp("animations"))
+    styles = {a["name"]: a for a in animations[0]}
+    check("Spring, 94% pop-in, workspace slide and scratchpad effects",
+          styles["windowsIn"]["bezier"] == "spring:systemSpring"
+          and styles["windowsIn"]["style"] == "popin 94%" and styles["workspaces"]["style"] == "slide"
+          and styles["specialWorkspaceIn"]["style"] == "slide top"
+          and styles["specialWorkspaceOut"]["style"] == "slide bottom")
+    save("monitors", hp("monitors"))
+    save("layers", hp("layers"))
+    capture("screen")
+    until("Vicinae server responds", lambda: "success" in cmd(LAUNCHER, "ping").lower())
+    input_event("Super_L")
+    until("Super opens app search", lambda: on_screen("vicinae-zone"))
+    capture("launcher")
+    input_event("Escape")
+    until("Escape dismisses app search", lambda: not on_screen("vicinae-zone"))
+    input_event("Super+Shift+s")
+    until("Screenshot selection overlay", lambda: on_screen("selection") or on_screen("slurp"))
+    time.sleep(0.25)
+    input_event("drag", 230, 115, 455, 270, 1280, 720)
+    def captured():
+        for path in (Path.home()/"Pictures").glob("Trial-*.png"):
+            if path.stat().st_size:
+                with Image.open(path) as region:
+                    return region.size in ((226, 156), (225, 155))
+        return False
+    until("Capture the selected region in the trial home", captured)
+    input_event("Super+space")
+    until("Super+Space opens the desktop menu", lambda: on_screen("omarchy-menu"))
+    capture("menu")
+    input_event("Return")
+    until("The menu launches COSMIC Terminal", lambda: terminal_count() == 1, timeout=8)
+    input_event("Super+Return")
+    until("Super+Enter launches another terminal", lambda: terminal_count() == 2, timeout=8)
+
+
+def test_tiling():
+    time.sleep(0.35)
+    clients = sorted(hp("clients"), key=lambda c: c["at"][0])
+    left, right = clients[0]["address"], clients[1]["address"]
+    input_event("Super+Right")
+    until("Focus right", lambda: hp("activewindow").get("address") == right)
+    input_event("Super+Left")
+    until("Focus left", lambda: hp("activewindow").get("address") == left)
+    input_event("Super+Shift+Right")
+    until("Swap tiled windows", lambda: hp("activewindow").get("address") == left and hp("activewindow")["at"][0] > 0)
+    input_event("Super+Alt+l")
+    until("Switch to scrolling layout", lambda: hp("activeworkspace")["tiledLayout"] == "scrolling")
+    input_event("Super+Alt+l")
+    until("Restore dwindle", lambda: hp("activeworkspace")["tiledLayout"] == "dwindle")
+    input_event("Super+Shift+2")
+    until("Move and follow to workspace 2", lambda: workspace() == 2 and hp("activeworkspace")["windows"] == 1)
+    input_event("Super+Ctrl+Left")
+    until("Previous workspace", lambda: workspace() == 1)
+    input_event("Super+Ctrl+Right")
+    until("Next workspace", lambda: workspace() == 2)
+    input_event("Super+Shift+Alt+1")
+    until("Send to workspace 1 without following", lambda: workspace() == 2 and hp("activeworkspace")["windows"] == 0)
+    input_event("Super+1")
+    until("Numbered workspace switching", lambda: workspace() == 1 and hp("activeworkspace")["windows"] == 2)
+    input_event("Super+Alt+s")
+    until("Send a window to the scratchpad", lambda: any(c["workspace"]["name"] == "special:scratchpad" for c in hp("clients")))
+    input_event("Super+s")
+    until("Show scratchpad", lambda: hp("monitors")[0]["specialWorkspace"]["name"] == "special:scratchpad")
+    input_event("Super+Shift+1")
+    until("Restore scratchpad window", lambda: hp("activeworkspace")["windows"] == 2)
+    if hp("monitors")[0]["specialWorkspace"]["name"]:
+        input_event("Super+s")
+    input_event("Super+Shift+space")
+    until("Hide bar", lambda: hp("monitors")[0]["reserved"][1] == 0)
+    input_event("Super+Shift+space")
+    until("Restore bar", lambda: desktop_ready(1))
+    before = capture("windows")
+    input_event("Super+Tab")
+    overview = capture("overview")
+    input_event("Escape")
+    after = capture("restored")
+    def delta(a, b):
+        return sum(ImageStat.Stat(ImageChops.difference(a, b)).mean)/3
+    check("Super+Tab changes the scene and Escape restores windows",
+          delta(before, overview) > 10 and delta(before, after) < delta(before, overview)/2)
+    input_event("Super+q")
+    until("Close active window", lambda: terminal_count() == 1)
+    input_event("Super+q")
+    until("Close remaining terminal", lambda: terminal_count() == 0)
+
+
+def test_outputs():
+    for _ in range(2):
+        cmd("hyprctl", "output", "create", "headless")
+    until("Bar on all three virtual outputs", lambda: desktop_ready(3), timeout=8)
+    monitors = save("monitors-multi", sorted(hp("monitors"), key=lambda m: m["x"]))
+    save("layers-multi", hp("layers"))
+    check("Separate ten-workspace blocks", [m["activeWorkspace"]["id"] for m in monitors] == [1, 11, 21])
+    full_width = max(m["x"]+m["width"] for m in monitors)
+    full_height = max(m["y"]+m["height"] for m in monitors)
+    capture("three-outputs")
+    for m in reversed(monitors):
+        start = m["activeWorkspace"]["id"]
+        input_event("click", m["x"]+59, m["y"]+16, full_width, full_height)
+        until("Click slot 3 on "+m["name"], lambda: workspace() == start+2)
+        input_event("Super+2")
+        until("Super+2 follows focused "+m["name"], lambda: workspace() == start+1)
+    cmd("hyprctl", "output", "remove", monitors[1]["name"])
+    until("Hot-unplug virtual output", lambda: desktop_ready(2))
+    cmd("hyprctl", "output", "create", "headless")
+    until("Replacement output receives its bar", lambda: desktop_ready(3))
+    config_ok()
+
+
+def main():
+    test_shell()
+    test_tiling()
+    test_outputs()
+    shell_log = (LOG/"shell.log").read_text(errors="replace")
+    check("Clean Quickshell startup", not any(text in shell_log for text in
+          ("was built against Qt", "Unrecognized pragma", "Process failed to start",
+           "ReferenceError:", "TypeError:", "Socket error", " ERROR", "Failed to load")))
+    input_event("Alt+F10")
+    until("Alt+F10 stops the compositor", lambda: not (RUN/os.environ["WAYLAND_DISPLAY"]).exists())
+
+
+try:
+    main()
+except Exception as error:
+    print("FAILED", error, file=sys.stderr)
+    if isinstance(error, sp.CalledProcessError) and error.stderr:
+        print(error.stderr, file=sys.stderr)
+    for item in ("clients", "monitors", "layers", "configerrors"):
+        try:
+            save("failed-"+item, hp(item))
+        except Exception:
+            pass
+    try:
+        capture("failed")
+    except Exception:
+        pass
+    sys.exit(1)

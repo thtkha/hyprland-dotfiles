@@ -1,0 +1,36 @@
+#!/usr/bin/bash
+# Compare selected host state before and after the nested desktop test.
+set -euo pipefail
+umask 077
+repo=$(dirname -- "$(dirname -- "$(realpath -- "$0")")")
+root=$(realpath -e -- "$HOME/.local/share/omarchy-shell-trial")
+work=$(mktemp -d "$root/tmp/verify.XXXXXXXX")
+trap 'find "$work" -depth -delete' EXIT
+snapshot() {
+    mkdir -- "$1"
+    pacman -Q >"$1/packages"
+    systemctl --user show-environment |
+        grep -E '^(XDG_CURRENT_DESKTOP|WAYLAND_DISPLAY|DISPLAY|XCURSOR_THEME|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS)=' |
+        LC_ALL=C sort >"$1/desktop"
+    { pgrep -x cosmic-comp || true; } >"$1/cosmic-pids"
+    for path in /proc/cmdline /etc/udev/rules.d/90-sonix-fkeys.rules \
+            "$HOME/.config/cosmic/com.system76.CosmicComp/v1/xkb_config" \
+            "$HOME"/.config/xdg-desktop-portal/*portals.conf /etc/xdg/xdg-desktop-portal/*portals.conf; do
+        if [[ -f "$path" ]]; then sha256sum -- "$path"; fi
+    done >"$1/files"
+}
+
+snapshot "$work/before"
+status=0
+"$repo/bin/omarchy-trial" --smoke || status=$?
+snapshot "$work/after"
+for item in desktop cosmic-pids files packages; do
+    if ! cmp -s -- "$work/before/$item" "$work/after/$item"; then
+        echo "Host check changed during preview: $item" >&2
+        status=1
+    fi
+done
+if [[ $status == 0 ]]; then
+    echo 'Host package list, desktop environment, COSMIC processes, keyboard, portal and boot checks match.'
+fi
+exit "$status"

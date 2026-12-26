@@ -1,0 +1,40 @@
+#!/usr/bin/bash
+# Stage the desktop under the current account and link its TTY2 command.
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "$(realpath -- "$0")")/.."
+if [[ $EUID == 0 || $(uname -m) != x86_64 || $# != 0 ]]; then
+    echo 'Run scripts/setup as your regular user on x86_64 Arch Linux.' >&2
+    exit 2
+fi
+for tool in pacman curl gpg git bsdtar flock unshare g++ cmake qmake6 pkg-config \
+            cosmic-term kwin_wayland dbus-daemon magick wayland-scanner; do
+    command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
+done
+/usr/bin/python3 -IB -c 'from PIL import Image'
+pkg-config --exists wayland-client xkbcommon gtk4 || { echo 'Missing Wayland, xkbcommon or GTK4 headers.' >&2; exit 1; }
+unshare --user --map-current-user --net true
+export TRIAL_ROOT="$HOME/.local/share/omarchy-shell-trial"
+install -d -m 700 -- "$TRIAL_ROOT" "$TRIAL_ROOT/tmp"
+exec 8>"$TRIAL_ROOT/.setup.lock"
+flock -n 8 || { echo 'Another build is running.' >&2; exit 1; }
+flock -n "$TRIAL_ROOT/.session.lock" true || { echo 'Exit the trial before rebuilding.' >&2; exit 1; }
+link="$HOME/.local/bin/omarchy-trial"
+if [[ -e "$link" || -L "$link" ]]; then
+    if [[ ! -L "$link" || $(realpath -m -- "$link") != "$PWD/bin/omarchy-trial" ]]; then
+        printf 'Existing launcher left alone at %s\n' "$link" >&2
+        exit 1
+    fi
+fi
+scripts/stage-arch
+scripts/stage-shell
+scripts/stage-launcher
+scripts/build-shell-runtime
+scripts/build-overview
+bin/omarchy-trial --check
+tests/verify-host
+mkdir -p -- "$HOME/.local/bin"
+if [[ ! -L "$link" ]]; then
+    ln -s -- "$PWD/bin/omarchy-trial" "$link"
+fi
+printf 'On the active TTY2, run %s\n' "$link"
