@@ -1,0 +1,8 @@
+{
+  "terminal": { "label": "Terminal", "icon": "", "action": "trial-action terminal" },
+  "apps": { "label": "Applications", "icon": "󰀻", "action": "trial-action launcher" },
+  "overview": { "label": "Workspace overview", "icon": "󰕰", "action": "trial-action overview" },
+  "screenshot": { "label": "Capture a region", "icon": "󰹑", "action": "trial-action screenshot" },
+  "bar": { "label": "Toggle top bar", "icon": "󰍜", "action": "trial-action bar" },
+  "exit": { "label": "Exit trial", "icon": "󰍃", "action": "trial-action exit" }
+}

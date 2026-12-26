@@ -1,0 +1,7 @@
+[font]
+
+base-size = 12
+[bar]
+size-horizontal = 32
+background = "#000000"
+background-alpha = 0.55

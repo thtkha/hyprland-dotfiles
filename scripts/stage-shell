@@ -1,0 +1,124 @@
+#!/usr/bin/python3 -IB
+"""Build a private Omarchy tree from a verified source snapshot and the reviewed profile."""
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+REVISION = "9cf54d3968224fa84cb3e8e8c326b62a0f6f4a6c"
+DIGEST = "cc9150d902ff763d5b6fd2a6ce145732867087fc4eed35a7fdcacf41cc6da370"
+REPO = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get("TRIAL_ROOT", Path.home()/".local/share/omarchy-shell-trial")).resolve()
+HELPERS = ("bar-text-color", "cmd-present", "hyprland-workspace-layout-current")
+LUA = ("bootstrap", "helpers", "monitor-workspaces", "paths")
+ENABLED = {"omarchy.background", "omarchy.bar", "omarchy.menu", "omarchy.workspaces",
+           "omarchy.keyboard-layout", "omarchy.clock", "omarchy.elsewhen"}
+
+
+def source_archive():
+    cache = ROOT/"upstream"
+    cache.mkdir(exist_ok=True)
+    path = cache/"source.tar.gz"
+    if not path.exists():
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            candidate = Path(tmp)/"source.tar.gz"
+            subprocess.run(["curl", "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+                            "--max-time", "120", "--retry", "2", "-o", candidate,
+                            "https://codeload.github.com/omacom/omarchy/tar.gz/"+REVISION], check=True)
+            verify(candidate)
+            candidate.replace(path)
+    verify(path)
+    return path
+
+
+def verify(path):
+    with path.open("rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != DIGEST:
+            raise SystemExit(f"Unexpected Omarchy source digest for {path}")
+
+
+def adapt(path, before, after):
+    data = path.read_text()
+    if before not in data:
+        raise SystemExit("Cannot apply compatibility change to "+str(path))
+    path.write_text(data.replace(before, after))
+
+
+def prepare(tree):
+    prefix = "omarchy-"+REVISION+"/"
+    keep = {"LICENSE", "version", "default/i18n/en/shell.json", "default/i18n/locales.json", *("default/hypr/"+name+".lua" for name in LUA),
+            *("bin/omarchy-"+name for name in HELPERS)}
+    with tarfile.open(source_archive()) as archive:
+        for part in archive:
+            if not part.name.startswith(prefix) or not part.isfile():
+                continue
+            name = part.name[len(prefix):]
+            if not (name.startswith("shell/") or name in keep):
+                continue
+            target = tree/name
+            if not target.resolve().is_relative_to(tree):
+                raise ValueError(name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(archive.extractfile(part).read())
+            target.chmod(0o700 if name.startswith("bin/") else 0o600)
+    shell = tree/"shell"
+    # Even during a config reload, unavailable services must stay undiscoverable.
+    for path in (shell/"plugins").rglob("*manifest.json"):
+        if json.loads(path.read_bytes())["id"] not in ENABLED:
+            path.unlink()
+    for dest, name in (("config/omarchy", "shell.json"), ("default/omarchy", "omarchy-menu.jsonc")):
+        (tree/dest).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO/"config/omarchy"/name, tree/dest/name)
+    # No global shortcuts or startup cover. The trial binds keys in Lua.
+    (tree/"default/omarchy/shortcuts").touch()
+    adapt(shell/"services/BackgroundIntro.qml", "introProc.running = true", "root.finishStartup()")
+    adapt(shell/"plugins/menu/Menu.qml", 'keybindingsProc.command = ["omarchy-menu-keybindings", "--records"]\n    keybindingsProc.running = true', "root.keybindingsLoaded = true")
+    # Keep launchers in this environment. No UWSM, host shell profile or brightness control.
+    adapt(shell/"Commons/Util.qml", '"bash", "-lc"', '"bash", "-c"')
+    adapt(shell/"services/AppLibrary.qml", '["uwsm-app", "--", "gtk-launch", "--", id + ".desktop"]',
+          '["gtk-launch", "--", id + ".desktop"]')
+    adapt(shell/"services/AppLibrary.qml", '["omarchy-launch-tui"].concat(command)', '["trial-action", "terminal"]')
+    adapt(shell/"services/BrightnessKeys.qml", "running: true", "running: false")
+    adapt(shell/"Commons/InputMethodState.qml", "watcherForced || profileNeedsWatcher", "false")
+    adapt(shell/"plugins/panels/clock/BarWidget.qml",
+          'if (root.bar) root.bar.run("omarchy-menu-timezone")', "root.togglePanel()")
+    # Static background only. The image/theme pickers are absent from this profile.
+    background = shell/"plugins/background/Background.qml"
+    adapt(background, "service.openSelector()", 'Util.execArgv(["trial-action", "menu"])')
+    adapt(background, "service.openThemeSwitcher()", 'Util.execArgv(["trial-action", "menu"])')
+    (tree/".trial-source").write_text(REVISION+"\n")
+
+
+def main():
+    if os.geteuid() == 0:
+        raise SystemExit("Run as your regular user")
+    os.umask(0o077)
+    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (ROOT/".session.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        destination = ROOT/"omarchy"
+        if destination.is_symlink() or (destination.exists() and not (destination/".trial-source").is_file()):
+            raise SystemExit(f"Refusing to replace unmanaged directory {destination}")
+        with tempfile.TemporaryDirectory(dir=ROOT, prefix="shell-build-") as tmp:
+            stage = Path(tmp)/"omarchy"
+            stage.mkdir()
+            prepare(stage)
+            old = Path(tmp)/"previous"
+            if destination.exists():
+                destination.rename(old)
+            try:
+                stage.rename(destination)
+            except BaseException:
+                if old.exists():
+                    old.rename(destination)
+                raise
+        print("Prepared Omarchy", REVISION[:12], "in", destination)
+
+
+if __name__ == "__main__":
+    main()

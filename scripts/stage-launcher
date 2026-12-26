@@ -1,0 +1,55 @@
+#!/usr/bin/bash
+set -euo pipefail
+umask 077
+
+root="${TRIAL_ROOT:-$HOME/.local/share/omarchy-shell-trial}"
+if [[ "${1:-}" == --root && "$#" -eq 2 ]]; then
+    root="$2"
+elif [[ "$#" -gt 0 ]]; then
+    printf 'Usage: %s [--root PATH]\n' "$0" >&2
+    exit 2
+fi
+
+if [[ "$(uname -m)" != x86_64 ]]; then
+    printf 'The pinned Vicinae release is for x86_64.\n' >&2
+    exit 1
+fi
+
+repo=$(dirname -- "$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")")
+launcher="$root/launcher"
+archive="$launcher/vicinae-v0.31.2.tar.gz"
+release="$launcher/v0.31.2"
+# Digest from the GitHub release metadata and the Arch AUR vicinae-bin recipe.
+checksum=19ce3dae93f101e4502712c02fdaa60784232d448eb105aa867569fc25a8aa1c
+url='https://github.com/vicinaehq/vicinae/releases/download/v0.31.2/vicinae-linux-x86_64-v0.31.2.tar.gz'
+
+mkdir -p -- "$launcher"
+exec 9>"$launcher/.stage-launcher.lock"
+flock 9
+workspace=$(mktemp -d "$launcher/.stage.XXXXXXXX")
+trap 'find "$workspace" -depth -delete' EXIT
+if [[ ! -f "$archive" ]]; then
+    curl -q --fail --silent --show-error --location --retry 2 --max-time 120 \
+        --proto '=https' --proto-redir '=https' --output "$workspace/archive" "$url"
+    printf '%s  %s\n' "$checksum" "$workspace/archive" | sha256sum --check --status
+    mv -- "$workspace/archive" "$archive"
+fi
+printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --status
+
+if [[ ! -d "$release" ]]; then
+    mkdir -- "$workspace/release"
+    bsdtar -xf "$archive" -C "$workspace/release" --no-same-owner --no-same-permissions \
+        './bin/vicinae' './libexec/vicinae/vicinae-server' './share/vicinae'
+    mv -- "$workspace/release" "$release"
+fi
+
+for bin in bin/vicinae libexec/vicinae/vicinae-server; do
+    test -x "$release/$bin"
+    report=$(ldd -r "$release/$bin" 2>&1)
+    if printf '%s\n' "$report" | rg 'not found|undefined symbol'; then
+        exit 1
+    fi
+done
+install -m 0600 -- "$repo/config/vicinae/settings.json" "$launcher/settings.json"
+install -m 0700 -- "$repo/config/vicinae/vicinae-trial" "$launcher/vicinae-trial"
+"$release/bin/vicinae" version

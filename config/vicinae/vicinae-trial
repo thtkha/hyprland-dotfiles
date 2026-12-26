@@ -1,0 +1,41 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+launcher_dir=$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")
+launcher_bin="$launcher_dir/v0.31.2/bin/vicinae"
+command="${1:-}"
+
+case "$command" in
+    server|toggle|ping|close) ;;
+    *) printf 'Usage: %s server|toggle|ping|close\n' "$0" >&2; exit 2 ;;
+esac
+test "$#" -eq 1
+trial_home=$(realpath -e -- "${HOME:?Set the trial home}")
+login_home=$(getent passwd "$(id -u)" | cut -d: -f6)
+trial_runtime=$(realpath -e -- "${XDG_RUNTIME_DIR:?Set the trial runtime directory}")
+if [[ "$trial_home" == "$login_home" || "$trial_runtime" == "/run/user/$(id -u)" ]]; then
+    printf 'Start Vicinae from the private trial session.\n' >&2
+    exit 2
+fi
+: "${DBUS_SESSION_BUS_ADDRESS:?Set the trial D-Bus address}"
+: "${WAYLAND_DISPLAY:?Set the trial Wayland display}"
+for name in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME; do
+    path=$(realpath -m -- "${!name:?Set the trial XDG directories}")
+    if [[ "$path" != "$trial_home/"* ]]; then
+        printf '%s must point inside the trial home.\n' "$name" >&2
+        exit 2
+    fi
+done
+export QT_QPA_PLATFORM=wayland
+
+if [[ "$command" == server ]]; then
+    umask 077
+    mkdir -p -- "$XDG_STATE_HOME/vicinae"
+    onboarding="$XDG_STATE_HOME/vicinae/onboarding.json"
+    if [[ ! -e "$onboarding" ]]; then
+        printf '%s\n' '{"version":1,"completedAt":""}' > "$onboarding"
+    fi
+    exec "$launcher_bin" server --no-extension-runtime --config "$launcher_dir/settings.json"
+fi
+
+exec "$launcher_bin" "$command"

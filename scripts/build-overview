@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Build the pinned HyMission release against the trial's Arch Hyprland packages.
+set -euo pipefail
+umask 077
+
+revision=8eec039db1b6f22a7ea569ec62e484daa5a44ae3
+digest=0a1c5c5a3786aaf55690ddfb9eb5c259305e14ac66679887090dc0fccbae680c
+hyprland_commit=11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947
+trial_root=${TRIAL_ROOT:-"${XDG_DATA_HOME:-"$HOME/.local/share"}/omarchy-shell-trial"}
+trial_root=$(realpath -e -- "$trial_root")
+runtime="$trial_root/runtime/usr"
+overview="$trial_root/overview"
+archive="$overview/source-$revision.tar.gz"
+jobs=${OVERVIEW_JOBS:-4}
+
+if (( EUID == 0 )) || [[ ! $jobs =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s\n' 'Run as your user with a positive OVERVIEW_JOBS value.' >&2
+    exit 2
+fi
+if [[ ! -x "$runtime/bin/Hyprland" || ! -f "$runtime/share/pkgconfig/hyprland.pc" ]]; then
+    printf '%s\n' 'Stage the trial Arch packages before building HyMission.' >&2
+    exit 1
+fi
+
+runtime=$(realpath -e -- "$runtime")
+install -d "$overview"
+exec 9>"$overview/.build.lock"
+flock -x 9
+scratch=$(mktemp -d "$overview/build-work.XXXXXXXX")
+trap 'find "$scratch" -xdev -depth -delete' EXIT
+if [[ ! -f "$archive" ]]; then
+    curl -fLsS --proto '=https' --proto-redir '=https' --retry 2 --max-time 120 \
+        "https://codeload.github.com/gfhdhytghd/hymission/tar.gz/$revision" -o "$scratch/source.tar.gz"
+    printf '%s  %s\n' "$digest" "$scratch/source.tar.gz" | sha256sum --check
+    mv -- "$scratch/source.tar.gz" "$archive"
+fi
+printf '%s  %s\n' "$digest" "$archive" | sha256sum --check
+# Use a clean extraction of the verified sources for each build.
+install -d "$scratch/source"
+bsdtar -xf "$archive" --no-same-owner --no-same-permissions --strip-components=1 -C "$scratch/source"
+
+# The staging helper makes Arch pkg-config metadata relocatable. The system
+# directories supply the remaining dependencies, including GTK and GLib.
+export PKG_CONFIG_PATH="$runtime/lib/pkgconfig:$runtime/share/pkgconfig"
+export PKG_CONFIG_LIBDIR='/usr/lib/pkgconfig:/usr/share/pkgconfig'
+unset PKG_CONFIG_SYSROOT_DIR
+export LD_LIBRARY_PATH="$runtime/lib"
+export PATH="$runtime/bin:/usr/bin"
+if ! pkg-config --exists hyprland lua glib-2.0 gtk4 libadwaita-1 gtk4-layer-shell-0; then
+    pkg-config --print-errors --exists hyprland lua glib-2.0 gtk4 libadwaita-1 gtk4-layer-shell-0
+    exit 1
+fi
+if ! grep -Fq "$hyprland_commit" "$runtime/include/hyprland/src/version.h"; then
+    printf '%s\n' "The staged Hyprland headers do not match commit $hyprland_commit." >&2
+    exit 1
+fi
+hyprland_version=$("$runtime/bin/Hyprland" --version)
+if [[ "$hyprland_version" != *"$hyprland_commit"* ]]; then
+    printf '%s\n' 'The staged compositor and HyprMission source pin do not match.' >&2
+    exit 1
+fi
+
+cmake -S "$scratch/source" -B "$scratch/build" -G "Unix Makefiles" \
+    -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+    "-DCMAKE_CXX_FLAGS_RELEASE=-O2" \
+    -DHYPRLAND_TEST_EXECUTABLE="$runtime/bin/Hyprland"
+cmake --build "$scratch/build" --parallel "$jobs"
+ctest --test-dir "$scratch/build" --output-on-failure --parallel "$jobs"
+ldd "$scratch/build/libhymission.so" > "$scratch/ldd"
+ldd -r "$scratch/build/hymission-search-input" >> "$scratch/ldd"
+if grep -E 'not found|undefined symbol' "$scratch/ldd"; then
+    exit 1
+fi
+
+# The plugin looks for the search helper next to its shared object.
+install -m 755 "$scratch/build/hymission-search-input" "$scratch/hymission-search-input"
+install -m 755 "$scratch/build/libhymission.so" "$scratch/libhymission.so"
+mv -f -- "$scratch/hymission-search-input" "$scratch/libhymission.so" "$overview/"
+printf '%s\n' "$revision" > "$overview/source-revision"
+printf 'Built and tested %s\n' "$overview/libhymission.so"
