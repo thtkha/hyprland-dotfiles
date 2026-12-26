@@ -5,6 +5,8 @@ This is a stock Arch preview. The source machine was inspected read-only. Its Om
 ## What came across
 
 - The laptop’s customized `thtkha.bar`, media and tray plugins, with unneeded command execution removed. The layout retains workspace numbers, media controls, the centered clock, world times, keyboard layout and the private tray. The menu icon is absent. Super + Space still opens the upstream menu UI with a small list of local actions.
+- The [bar overlay](../scripts/shell/bar-panels.patch) restores weather and pending Arch updates. City search uses Open-Meteo. The selected city can be sent to Open-Meteo and wttr.in for forecasts. Clearing the city stops forecast requests. The update icon appears only when the local pacman databases list upgrades. It never syncs databases or starts an upgrade.
+- The right side follows the laptop’s order for Bluetooth, network, volume, displays and battery. One read-only sampler shares system readings across all bars. Bluetooth shows the radio block state. Network status uses physical connection and route information. The audio control uses the current PipeWire output. The source machine’s private agent usage, service indicators and Shure microphone controls are omitted.
 - The active palette, black glass bar at 55% opacity, 32-pixel height, 12-pixel base font, blur, dimming, zero gaps and borders, square corners, spring animations, 94% pop-in, workspace slide and scratchpad effects. A private copy of the active JPEG is used when available.
 - The source’s personal Super shortcuts, repeated three-finger directional focus at threshold 95 and four-finger workspace and overview gestures. The hardware-specific output names and scale from the source laptop were omitted. The preview requests the preferred mode and scale 1, with automatic placement. The mouse sensitivity profile applies only to the matching DeathAdder.
 - The source reported 254 bindings. This trial defines 83 keyboard and mouse bindings. It omits application-specific shortcuts, power control, updates, hardware actions and the source’s session management. It uses COSMIC Terminal, switches layouts between dwindle and scrolling, and leaves floating titlebars out.
@@ -14,9 +16,18 @@ This is a stock Arch preview. The source machine was inspected read-only. Its Om
 
 The preview uses a private HOME, runtime directory and D-Bus session. The bus intentionally has no service activation directories, which can produce portal warnings. Local plugin paths also produce scanner notices. A prompt at a terminal in the trial still runs as the same Linux account. This arrangement isolates settings and session traffic and provides no filesystem security boundary.
 
-Only the background, menu, bar and reviewed widgets are discoverable in the staged shell. The lock and notification services, polkit agent, automatic updates, power actions, dock, weather, local-model controls, and global environment imports stay off. The media controls and tray see the preview bus only. COSMIC audio controls, notifications, screen sharing and lock/unlock are outside this preview.
+Only the background, menu, bar and reviewed widgets are discoverable in the staged shell. The lock and notification services, polkit agent, automatic updates, power actions, dock, local-model controls and global environment imports stay off. Media controls and the tray see the preview bus only. The TTY2 session shares existing PipeWire and PulseAudio sockets where available. Volume actions affect the real output.
 
-Vicinae runs as an application search server in a separate network namespace. Its currency refresh may log an offline error. Applications started through it inherit that network restriction. A terminal opened through Super + Enter uses the normal network. Neither route loads the user’s usual shell profile. The TTY2 launcher refuses to start from a GUI terminal.
+The first TTY2 test exposed an application launch failure. Vicinae ran in a network namespace without a usable loopback interface. Cider started twice but could not display its localhost-based interface. TTY2 and `--smoke-apps` now use normal networking. Only the default virtual test confines Vicinae to that network namespace. The TTY2 launcher refuses to start from a GUI terminal.
+
+The [trial Chrome entry](../config/applications/google-chrome.desktop) is scoped to the preview’s XDG application directory. It visibly labels the profile and passes an explicit `--user-data-dir` inside the trial home. The original Chrome directory remains in the normal login. Keep credentials, cookies and keyrings out of the preview and Git.
+
+## Daily login checks
+
+1. Use a separate, normal desktop login with the existing user and home, regular XDG paths and session services. Keep the COSMIC login option available. Leave the trial launcher, its Chrome override and its private bus out of that session.
+2. Verify backups, close Chrome and Cider normally and log out of the previous graphical session first. Never run two browser instances against the same writable data directory. Compare the profile path in `chrome://version` with the original login per [Chromium’s profile documentation](https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md).
+3. Check that the existing keyring unlocks and Chrome uses the same [password store](https://chromium.googlesource.com/chromium/src/+/main/docs/linux/password_storage.md). Confirm bookmarks, history, extensions, site sessions and saved sign-ins with the user without reading secrets. Stop and diagnose a mismatch before changing profile data.
+4. Verify Cider’s account, settings, playback, media controls and tray. Check lock and unlock, audio devices, notifications, screen sharing, portals, and an uncomplicated return to COSMIC before recommending daily use.
 
 ## Sources and rebuilds
 
@@ -35,7 +46,9 @@ After changing the menu or shell overlay, rerun `scripts/stage-shell`. Rebuild V
 
 ## Physical checks still needed
 
-1. Confirm TTY2 acquisition, display order, panel scaling and legibility on the built-in panel, HDMI and DisplayPort.
+The user opened the first build on TTY2. The revised bar, Chrome label and Cider launch have been tested on virtual outputs. The physical checks below remain.
+
+1. Confirm the revised controls, Cider setup screen, display order, panel scaling and legibility on the built-in panel, HDMI and DisplayPort.
 2. Check both keyboards, the three-finger focus gesture, four-finger overview and workspace switching. Use the actual trackpad for these checks.
 3. On each display click a numbered slot, switch with Super + number, then move a window. With saved work, reconnect an external display and verify the bar and focus.
 4. Save work, press Alt + F10, log out of the TTY and return to COSMIC. Keep a separate daily-login integration decision until locking, authentication, audio and portals have been tested.

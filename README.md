@@ -11,6 +11,14 @@ A local Hyprland session for trying the other laptop’s desktop on stock Arch L
 
 **Keep this preview attended.** It has no locker or idle lock. Super + L displays a warning. Exiting stops applications launched from the preview, including their detached children. The terminal starts in `~/.local/share/omarchy-shell-trial/home` on the host. Its Pictures folder holds region captures.
 
+## Apps and profiles
+
+The preview has its own persistent home. **Google Chrome (Trial profile)** opens a separate browser profile. Bookmarks, history, extensions and signed-in accounts from the regular desktop stay there. This is expected. Avoid signing into personal accounts in the preview, which has a private session bus without the normal keyring. Close apps normally before exiting.
+
+Vicinae and apps launched from it can use the network, including localhost for Cider’s interface. Cider uses its own preview settings and may show onboarding or a default-settings warning. The tray and media controls see apps on the preview bus. Audio uses the real laptop output. Adjusting the volume here also affects COSMIC.
+
+For an eventual daily login, see [the profile and keyring checks](docs/port.md#daily-login-checks). This launcher always stays a preview.
+
 ## Controls
 
 | Input | Effect |
@@ -27,6 +35,10 @@ A local Hyprland session for trying the other laptop’s desktop on stock Arch L
 | Super + Alt + S / Super + S | Send to scratchpad / toggle it |
 | Super + Shift + Space / Super + Shift + S | Hide or show the bar / capture a region |
 | Super + Q / Alt + F10 | Close a window / exit the desktop |
+| Click a Bluetooth, network, display or battery icon | Show hardware readings, including CPU, memory and backlight |
+| Scroll on the speaker / right-click it | Adjust output in 5% steps / mute or unmute |
+| Click the cloud | Search for a city, with no automatic location lookup |
+| Click the updates icon, when shown | Recheck the cached Arch package list |
 | Three-finger swipe | Move focus by direction |
 | Four fingers horizontally / vertically | Switch workspaces / toggle overview |
 
@@ -36,13 +48,15 @@ A local Hyprland session for trying the other laptop’s desktop on stock Arch L
 
 For the configured machine, `bin/omarchy-trial --check` validates the Lua profile. Run `tests/verify-host` from COSMIC to exercise the shell in a private virtual KWin session and compare selected host settings before and after. Neither command switches virtual terminals.
 
+Use `tests/verify-host --smoke-apps` for the connected variant. It requires installed Chrome, Cider, `pactl` and an available audio output. It tests app launches on the virtual desktop with a temporary home. It leaves sign-in and playback alone. The regular test keeps Vicinae offline.
+
 To build from a checkout on a compatible x86-64 Arch host, run the following in the repository as a regular user.
 
 ```bash
 scripts/setup
 ```
 
-Setup needs current Arch sync databases and keyring, base development tools, CMake, Git, Qt 6 development files, GTK4, Wayland headers and scanner, libxkbcommon, COSMIC Terminal, KWin, ImageMagick, Python and Pillow. It uses existing system libraries and a private staging tree. It requires unprivileged user and network namespaces for Vicinae. It checks signed Arch packages, downloads pinned source or release archives, builds the native components, runs the checks and links the launcher. No system package transaction, login-manager entry or kernel change is part of setup.
+Setup needs current Arch sync databases and keyring, base development tools, CMake, Git, Qt 6 development files, GTK4, Wayland headers and scanner, libxkbcommon, COSMIC Terminal, KWin, ImageMagick, Python, Pillow and setpriv. It uses existing system libraries and a private staging tree. The offline Vicinae check requires unprivileged user and network namespaces. Setup checks signed Arch packages, downloads pinned source or release archives, builds the native components, runs the checks and links the launcher. No system package transaction, login-manager entry or kernel change is part of setup.
 
 If a Qt update causes a version mismatch, close the preview, move the generated `qs-runtime` and `qs-build` directories under the trial data directory aside, then rerun setup. The plugin build checks the Hyprland commit. Review the pin and rebuild both together if Arch moves ahead.
 
