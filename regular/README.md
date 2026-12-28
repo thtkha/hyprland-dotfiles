@@ -2,7 +2,7 @@
 
 Select **Hyprland (uwsm-managed)** at the COSMIC login screen. Use your regular account and password. Save your work and log out of the previous graphical session first. Never start the TTY2 preview to enter this desktop.
 
-This is a full login with your normal home, systemd user services, desktop entries, session bus and keyring. It uses the official Arch compositor and the patched Quickshell build with the glassy bar, menu, wallpaper, audio, media, tray, and status widgets. The laptop uses the preferred panel mode at 1.6× for an exact 1600×1000 logical area. Other outputs default to their preferred mode at 1×. COSMIC retains its own display settings.
+This is a full login with your normal home, systemd user services, desktop entries, session bus and keyring. It uses the official Arch compositor and the patched Quickshell build with the glassy bar, menu, wallpaper, audio, media, tray, and status widgets. The built-in panel uses 150% scaling at 2560×1600 and 240 Hz. Hyprland rounds the workspace to 1707×1067. The profile sets `debug.disable_scale_checks` globally in Hyprland because the panel dimensions do not divide evenly by 1.5. Other outputs still default to their preferred mode at 1×. COSMIC retains its own display settings.
 
 | Shortcut | Action |
 | --- | --- |
@@ -16,6 +16,8 @@ This is a full login with your normal home, systemd user services, desktop entri
 | Alt + F10 | Confirm logout and return to the greeter |
 
 The idle daemon requests a lock after ten minutes and before sleep. This profile leaves suspend timeouts and lid policy alone. To go back, select **COSMIC** on the login screen. A terminal in the managed session can also end it with `uwsm stop` after you save your work.
+
+The speaker widget shows the default output volume even when muted. Scroll to adjust the volume or right-click to toggle mute. If it says “Audio output unavailable”, compare `wpctl get-volume @DEFAULT_AUDIO_SINK@` with the shell's PipeWire connection. The regular shell passes the runtime directory to the widget when the default socket exists and preserves any explicit `PIPEWIRE_RUNTIME_DIR`. The offline test seat has no audio socket.
 
 ## First login
 

@@ -42,6 +42,10 @@ case "${1:-}" in
         fi
         ;;
     shell-service)
+        # The bar needs an explicit PipeWire path. Leave isolated sessions without audio alone.
+        if [[ -z ${PIPEWIRE_RUNTIME_DIR:-} && -S "$XDG_RUNTIME_DIR/pipewire-0" ]]; then
+            export PIPEWIRE_RUNTIME_DIR="$XDG_RUNTIME_DIR"
+        fi
         export QT_QPA_PLATFORM=wayland
         export QML_IMPORT_PATH="$root/qs/usr/lib/qt6/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
         exec "$root/qs/usr/bin/quickshell" -n -p "$OMARCHY_PATH/shell"

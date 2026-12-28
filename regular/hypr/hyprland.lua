@@ -10,9 +10,10 @@ require("default.hypr.helpers")
 local workspaces = require("default.hypr.monitor-workspaces")
 
 -- The internal panel has a preferred 2560×1600 mode at 240 Hz.
--- A scale of 1.6 gives it an integer 1600×1000 logical size.
-hl.monitor({ output = "eDP-2", mode = "preferred", position = "auto", scale = 1.6 })
-hl.monitor({ output = "eDP-1", mode = "preferred", position = "auto", scale = 1.6 })
+-- The panel dimensions don't divide evenly by 1.5. Keep the requested scale.
+hl.config({ debug = { disable_scale_checks = true } })
+hl.monitor({ output = "eDP-2", mode = "preferred", position = "auto", scale = 1.5 })
+hl.monitor({ output = "eDP-1", mode = "preferred", position = "auto", scale = 1.5 })
 hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
 require("hypr.looknfeel")
 local overview = require("hypr.input")
