@@ -1,0 +1,103 @@
+#!/usr/bin/bash
+# Entry point for the normal Hyprland login and its key bindings.
+set -euo pipefail
+umask 077
+: "${HYPRLAND_INSTANCE_SIGNATURE:?Run from Hyprland}" "${WAYLAND_DISPLAY:?No Wayland display}" "${XDG_RUNTIME_DIR:?No runtime directory}"
+[[ -S "$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock" ]] || exit 2
+root="$HOME/.local/share/legion-shell"
+export OMARCHY_PATH="$root/omarchy"
+export PATH="$HOME/.local/bin:$OMARCHY_PATH/bin:$PATH"
+state="${XDG_STATE_HOME:-$HOME/.local/state}"
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
+vicinae="$root/launcher/bin/vicinae"
+plugin="$root/overview/libhymission.so"
+qs() {
+    QML_IMPORT_PATH="$root/qs/usr/lib/qt6/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}" \
+        "$root/qs/usr/bin/quickshell" "$@"
+}
+ipc() { qs ipc -n -p "$OMARCHY_PATH/shell" call "$@"; }
+has_overview() {
+    hyprctl -j plugin list | jq -e 'any(.[]; .name | ascii_downcase == "hymission")' >/dev/null
+}
+message() { hyprctl notify -1 4500 'rgb(ebf1c3)' "$1" >/dev/null; }
+
+case "${1:-}" in
+    start)
+        # Import display variables before requesting units ordered after the session.
+        if [[ ${LEGION_UWSM:-} == 1 ]] || uwsm check is-active hyprland.desktop >/dev/null 2>&1; then
+            uwsm finalize HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY
+        else
+            dbus-update-activation-environment --systemd WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP
+        fi
+        printf '%s\n' "$HYPRLAND_INSTANCE_SIGNATURE" > "$state/omarchy/background-intro.session-id"
+        systemctl --user --no-block start hypridle.service hyprpolkitagent.service mako.service \
+            legion-shell.service legion-launcher.service
+        if ! has_overview; then
+            if cmp -s "$root/overview/hyprland.version" <(Hyprland --version | head -n 1) &&
+                hyprctl plugin load "$plugin" && has_overview; then
+                hyprctl reload
+            else
+                message 'Overview unavailable. Super+Tab opens the menu. Check the HyMission build.'
+            fi
+        fi
+        ;;
+    shell-service)
+        export QT_QPA_PLATFORM=wayland
+        export QML_IMPORT_PATH="$root/qs/usr/lib/qt6/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
+        exec "$root/qs/usr/bin/quickshell" -n -p "$OMARCHY_PATH/shell"
+        ;;
+    launcher-service)
+        export QT_QPA_PLATFORM=wayland
+        exec "$vicinae" server --no-extension-runtime --config "$cfg/vicinae/settings.json"
+        ;;
+    terminal) exec /usr/bin/kitty --directory "$HOME" ;;
+    launcher) "$vicinae" toggle || ipc shell toggle omarchy.menu '{}' ;;
+    menu) ipc shell toggle omarchy.menu '{}' ;;
+    bar)
+        flag="$state/omarchy/toggles/bar-off"
+        if [[ -f $flag ]]; then rm -- "$flag"; else touch "$flag"; fi
+        ipc omarchy.bar syncHidden
+        ;;
+    screenshot)
+        region=$(slurp) || exit 0
+        [[ -n $region ]] || exit 0
+        dir=$(xdg-user-dir PICTURES 2>/dev/null || true)
+        dir="${dir:-$HOME/Pictures}"
+        mkdir -p -- "$dir"
+        image="$dir/Screenshot-$(date +%Y%m%d-%H%M%S-%N).png"
+        grim -g "$region" "$image"
+        message "Saved $image"
+        ;;
+    brightness)
+        change=${2:?Missing brightness step}
+        case $change in +5%|5%-) ;; *) exit 2 ;; esac
+        for light in /sys/class/backlight/amdgpu_bl*; do
+            if [[ -d $light ]]; then exec brightnessctl -d "${light##*/}" -n 1 set "$change"; fi
+        done
+        exec brightnessctl -c backlight -n 1 set "$change"
+        ;;
+    overview)
+        if has_overview; then hyprctl dispatch 'function() hl.plugin.hymission.toggle() end'
+        else ipc shell toggle omarchy.menu '{}'; fi
+        ;;
+    lock)
+        if ! pgrep -u "$UID" -x hyprlock >/dev/null; then exec hyprlock; fi
+        ;;
+    exit)
+        zenity --question --title='Log out of Hyprland?' --text='Save your work before logging out. Open applications will close.' \
+            --ok-label='Log out' --cancel-label='Stay' --default-cancel || exit 0
+        if [[ ${LEGION_UWSM:-} == 1 ]] || uwsm check is-active hyprland.desktop >/dev/null 2>&1; then
+            exec uwsm stop
+        fi
+        exec hyprctl dispatch 'hl.dsp.exit()'
+        ;;
+    status)
+        hyprctl configerrors
+        hyprctl -j monitors | jq -r '.[] | [.name,.width,.height,.scale,.refreshRate] | @tsv'
+        hyprctl -j layers | jq -r '[.. | objects | .namespace? // empty | select(. == "omarchy-bar" or . == "omarchy-background")] | .[]'
+        hyprctl -j plugin list | jq -r '.[].name'
+        systemctl --user --no-pager list-units --all legion-shell.service legion-launcher.service hypridle.service hyprpolkitagent.service mako.service xdg-desktop-portal-hyprland.service
+        "$vicinae" ping
+        ;;
+    *) echo 'Unknown Legion action' >&2; exit 2 ;;
+esac

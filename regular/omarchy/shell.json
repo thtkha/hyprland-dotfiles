@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "bar": {
+    "background": "glassy",
+    "centerAnchor": "omarchy.clock",
+    "id": "thtkha.bar",
+    "layout": {
+      "center": [
+        {
+          "format": "yyyy-MM-dd HH:mm",
+          "formatAlt": "d MMMM 'W'ww yyyy",
+          "id": "omarchy.clock",
+          "verticalFormat": "HH\n—\nmm"
+        },
+        {
+          "id": "omarchy.elsewhen",
+          "cities": [
+            {
+              "name": "Helsinki",
+              "zone": "Europe/Helsinki"
+            },
+            {
+              "name": "Delhi",
+              "zone": "Asia/Kolkata"
+            },
+            {
+              "name": "Tokyo",
+              "zone": "Asia/Tokyo"
+            },
+            {
+              "name": "Los Angeles",
+              "zone": "America/Los_Angeles"
+            },
+            {
+              "name": "New York",
+              "zone": "America/New_York"
+            }
+          ]
+        },
+        {
+          "id": "omarchy.weather"
+        },
+        {
+          "id": "omarchy.system-update"
+        }
+      ],
+      "centerBegin": [],
+      "centerEnd": [],
+      "left": [
+        {
+          "id": "omarchy.workspaces"
+        },
+        {
+          "id": "thtkha.media"
+        }
+      ],
+      "right": [
+        {
+          "id": "omarchy.keyboard-layout"
+        },
+        {
+          "id": "thtkha.tray"
+        },
+        {
+          "id": "legion.status",
+          "group": "links"
+        },
+        {
+          "id": "thtkha.audio"
+        },
+        {
+          "id": "legion.status",
+          "group": "system"
+        }
+      ],
+      "tray": []
+    },
+    "lockToTop": true,
+    "position": "top"
+  },
+  "dock": {
+    "visibility": "hidden"
+  },
+  "plugins": [
+    {
+      "id": "thtkha.media"
+    }
+  ],
+  "disabledPlugins": [
+    "omarchy.active-window",
+    "omarchy.agents",
+    "omarchy.audio",
+    "omarchy.battery",
+    "omarchy.bluetooth",
+    "omarchy.camera",
+    "omarchy.clipboard",
+    "omarchy.dev-gallery",
+    "omarchy.disk-speedtest",
+    "omarchy.dock",
+    "omarchy.dropbox",
+    "omarchy.emojis",
+    "omarchy.fingerprint",
+    "omarchy.idle",
+    "omarchy.image-picker",
+    "omarchy.indicators",
+    "omarchy.local-models",
+    "omarchy.lock",
+    "omarchy.media",
+    "omarchy.microphone",
+    "omarchy.monitor",
+    "omarchy.mv7plus",
+    "omarchy.network",
+    "omarchy.nightlight",
+    "omarchy.notifications",
+    "omarchy.osd",
+    "omarchy.polkit",
+    "omarchy.power",
+    "omarchy.reminders",
+    "omarchy.remote-session",
+    "omarchy.spacer",
+    "omarchy.speedtest",
+    "omarchy.tailscale",
+    "omarchy.tray",
+    "omarchy.wifiqr"
+  ]
+}

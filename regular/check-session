@@ -1,0 +1,107 @@
+#!/usr/bin/python3 -IB
+"""Preflight the installed normal profile on an isolated Wayland socket."""
+from pathlib import Path
+import ctypes
+import json
+import os
+import runpy
+import shutil
+import subprocess as sp
+import tempfile
+import time
+
+repo = Path(__file__).resolve().parents[1]
+tools = runpy.run_path(str(repo/'bin/omarchy-trial'))
+source = Path.home()
+os.umask(0o077)
+if os.geteuid() == 0 or ctypes.CDLL(None).prctl(36, 1, 0, 0, 0):
+    raise SystemExit('Run as your regular user on Linux.')
+
+def wait_for(test, label, timeout=12):
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        try:
+            if test():
+                print('ok  '+label, flush=True)
+                return
+        except (sp.SubprocessError, OSError, json.JSONDecodeError):
+            pass
+        time.sleep(0.15)
+    raise RuntimeError(label)
+
+def check(rd, home, log):
+    local = home/'.local'
+    for path in ('.config/hypr','.config/omarchy','.config/vicinae','.local/state/omarchy/current'):
+        shutil.copytree(source/path,home/path)
+    (local/'state/omarchy/toggles').mkdir()
+    (local/'state/vicinae').mkdir()
+    (local/'state/vicinae/onboarding.json').write_text('{"version":1,"completedAt":""}\n')
+    (local/'bin').mkdir()
+    (local/'share').mkdir()
+    root = local/'share/legion-shell'
+    root.symlink_to(source/'.local/share/legion-shell',target_is_directory=True)
+    action = local/'bin/legion-action'
+    shutil.copy2(source/'.local/bin/legion-action', action)
+    # No real user manager, portals, login service or authentication agent in this test.
+    # Record systemd requests, then exercise the two service executables directly.
+    for name in ['systemctl','uwsm']:
+        tool = local/'bin'/name
+        tool.write_text('#!/bin/sh\necho "$0 $*" >> "$HOME/requests"\n')
+        tool.chmod(0o700)
+    env = dict(HOME=str(home),USER=os.environ['USER'],LANG='C.UTF-8',PATH=f'{local}/bin:/usr/bin',
+               GSETTINGS_BACKEND='memory',XDG_CURRENT_DESKTOP='Hyprland',XDG_SESSION_TYPE='wayland',XDG_RUNTIME_DIR=str(rd),
+               DBUS_SESSION_BUS_ADDRESS=f'unix:path={rd}/bus',DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={rd}/no-system-bus',
+               HYPRLAND_NO_SD_VARS='1',HYPRLAND_NO_SD_TARGET='1',HYPRLAND_NO_SD_NOTIFY='1',
+               HYPRLAND_NO_CRASHREPORTER='1',LEGION_UWSM='1',OMARCHY_PATH=str(root/'omarchy'))
+    def start(name,*args):
+        with (log/(name+'.log')).open('wb') as f:
+            return sp.Popen(args,env=env,cwd=home,stdout=f,stderr=f)
+    def cmd(*args):
+        return sp.check_output(args,cwd=home,env=env,stderr=sp.DEVNULL,text=True,timeout=4).strip()
+    def hp(key):
+        return json.loads(cmd('hyprctl','-j',key))
+    def shell(method):
+        return cmd(root/'qs/usr/bin/quickshell','ipc','-n','-p',root/'omarchy/shell','call','shell',method)
+    def layer(name):
+        return any(l['namespace']==name for m in hp('layers').values() for group in m['levels'].values() for l in group)
+    bus = start('bus','dbus-daemon','--nofork','--nopidfile','--config-file='+str(repo/'config/session-bus.conf'),'--address='+env['DBUS_SESSION_BUS_ADDRESS'])
+    tools['wait_for'](rd/'bus',bus)
+    parent = start('parent','kwin_wayland','--virtual','--width','1600','--height','1000','--no-lockscreen','--no-kactivities','--no-global-shortcuts','-s','parent')
+    tools['wait_for'](rd/'parent',parent)
+    env.update(WAYLAND_DISPLAY='parent',AQ_BACKENDS='wayland')
+    wm = start('hyprland','start-hyprland','--path','/usr/bin/Hyprland','--','--config',home/'.config/hypr/hyprland.lua')
+    wait_for(lambda: (home/'requests').exists() and 'legion-launcher.service' in (home/'requests').read_text(), 'startup hook invoked user units')
+    assert 'uwsm finalize' in (home/'requests').read_text()
+    sock, = (rd/'hypr').glob('*/.socket.sock')
+    display, = [s for s in rd.glob('wayland-*') if s.is_socket()]
+    env.update(HYPRLAND_INSTANCE_SIGNATURE=sock.parent.name, WAYLAND_DISPLAY=display.name)
+    assert sock.is_socket() and rd != Path(os.environ['XDG_RUNTIME_DIR'])
+    assert (sock.parent/'.socket2.sock').is_socket(), str(sock.parent)
+    wait_for(lambda: 'hymission' in cmd('hyprctl','-j','plugin','list').lower(), 'HyMission loaded')
+    assert not any(str(e).strip() for e in hp('configerrors')), hp('configerrors')
+    print('ok  clean Lua configuration,',len(hp('binds')),'key bindings')
+    start('shell',action,'shell-service')
+    start('launcher','unshare','--user','--map-current-user','--net', action,'launcher-service')
+    wait_for(lambda: shell('ping')=='ok','Quickshell IPC')
+    wait_for(lambda: layer('omarchy-bar') and layer('omarchy-background'),'bar and wallpaper')
+    ids={p['id'] for p in json.loads(shell('listPlugins'))}
+    assert {'thtkha.bar','thtkha.media','thtkha.audio','thtkha.tray','legion.status'} <= ids, ids
+    print('ok  all five local plugins discovered')
+    wait_for(lambda: 'success' in cmd(root/'launcher/bin/vicinae','ping').lower(), 'Vicinae ready')
+    cmd(action,'menu')
+    wait_for(lambda: layer('omarchy-menu'), 'desktop menu visible')
+    cmd(action,'menu')
+    start('kitty',action,'terminal')
+    wait_for(lambda: any('kitty' in c['class'].lower() for c in hp('clients')), 'Kitty window')
+    assert not any(str(e).strip() for e in hp('configerrors')), hp('configerrors')
+    start('lock','hyprlock','--immediate-render','--verbose')
+    wait_for(lambda: 'onlocklocked' in (log/'lock.log').read_text(errors='replace').lower(), 'private screen lock received lock event', 6)
+    # The entire test seat is torn down without injecting keys or authenticating.
+
+with tempfile.TemporaryDirectory(dir=os.environ['XDG_RUNTIME_DIR'],prefix='') as name, tempfile.TemporaryDirectory() as testhome:
+    logs = Path(tempfile.mkdtemp(prefix='legion-check-',dir=source/'.local/state'))
+    print('Logs',logs,flush=True)
+    try:
+        check(Path(name),Path(testhome),logs)
+    finally:
+        tools['reap_children']()

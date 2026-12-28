@@ -1,0 +1,8 @@
+{
+  "terminal": { "label": "Terminal", "icon": "", "action": "legion-action terminal" },
+  "apps": { "label": "Applications", "icon": "󰀻", "action": "legion-action launcher" },
+  "overview": { "label": "Workspace overview", "icon": "󰕰", "action": "legion-action overview" },
+  "screenshot": { "label": "Capture a region", "icon": "󰹑", "action": "legion-action screenshot" },
+  "bar": { "label": "Toggle top bar", "icon": "󰍜", "action": "legion-action bar" },
+  "exit": { "label": "Log out", "icon": "󰍃", "action": "legion-action exit" }
+}

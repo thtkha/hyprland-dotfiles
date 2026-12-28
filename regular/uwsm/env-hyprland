@@ -1,0 +1,6 @@
+# Read by UWSM only for a Hyprland login.
+export OMARCHY_PATH="$HOME/.local/share/legion-shell/omarchy"
+export PATH="$HOME/.local/bin:$OMARCHY_PATH/bin:$PATH"
+export TERMINAL=kitty
+export XCURSOR_THEME=Bibata-Modern-Ice XCURSOR_SIZE=24 HYPRCURSOR_SIZE=24
+export LEGION_UWSM=1

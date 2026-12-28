@@ -1,3 +1,7 @@
+# Legion Hyprland and Quickshell
+
+For the normal desktop choose **Hyprland (uwsm-managed)** in COSMIC Greeter. See [regular login, shortcuts and troubleshooting](regular/README.md). The TTY2 setup below remains isolated.
+
 # Omarchy shell trial
 
 A local Hyprland session for trying the other laptop’s desktop on stock Arch Linux. The bar, menu and workspaces use the Omarchy 4.6.1 shell. COSMIC stays on its original virtual terminal. The trial runs from a separate home and D-Bus session.

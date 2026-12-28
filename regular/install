@@ -1,0 +1,140 @@
+#!/usr/bin/python3 -IB
+"""One-time deployment of the reviewed desktop. Refuse existing user files."""
+from pathlib import Path
+import argparse
+import json
+import os
+import shutil
+import subprocess as sp
+import tempfile
+
+os.umask(0o077)
+if os.geteuid() == 0:
+    raise SystemExit('Run as your regular user.')
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--helpers', type=Path, help='Verified Arch package usr/ tree for missing jq, inotifywait and GTK layer-shell')
+helpers = parser.parse_args().helpers
+source = Path(__file__).resolve().parent
+config = source.parent/'config'
+home = Path.home()
+build = home/'.local/share/omarchy-shell-trial'
+dest = Path('.local/share/legion-shell')
+items = [dest, Path('.local/bin/legion-action'), Path('.config/hypr'),
+         Path('.config/omarchy'), Path('.config/uwsm/env-hyprland'),
+         Path('.config/xdg-desktop-portal/hyprland-portals.conf'),
+         Path('.local/state/omarchy'), Path('.config/vicinae/settings.json'),
+         Path('.local/state/vicinae/onboarding.json')]
+items += [Path('.config/systemd/user')/unit.name for unit in (source/'systemd').glob('*.service')]
+
+def run(*args):
+    return sp.check_output(args, text=True).strip()
+
+def preflight():
+    for path in items:
+        target = home/path
+        if target.is_symlink() or target.exists() or not target.resolve().is_relative_to(home):
+            raise SystemExit(f'Existing or redirected path, review manually: {target}')
+    if not helpers and not all(shutil.which(n) for n in ('jq','inotifywait')):
+        raise SystemExit('Install jq and inotify-tools or supply a verified --helpers tree.')
+    if run('qmake6','-query','QT_VERSION') != (build/'qs-runtime/qt-version').read_text().strip():
+        raise SystemExit('Rebuild Quickshell for the installed Qt first.')
+    sp.run(['cmp',build/'runtime/usr/bin/Hyprland','/usr/bin/Hyprland'],check=True)
+    for name in ('uwsm','hyprlock','hypridle','mako','hyprctl','brightnessctl','slurp','grim','kitty','zenity','wpctl'):
+        if not shutil.which(name):
+            raise SystemExit(f'Missing {name}')
+
+def replace(path, old, new):
+    data = path.read_text()
+    if old not in data:
+        raise SystemExit(f'Expected {old!r} in {path}')
+    path.write_text(data.replace(old,new))
+
+preflight()
+with tempfile.TemporaryDirectory(prefix='.legion-install-', dir=home) as tmp:
+    stage = Path(tmp)
+    root = stage/dest
+    base = root/'omarchy'
+    cfg = stage/'.config'
+    state = stage/'.local/state'
+    shutil.copytree(build/'omarchy',base)
+    (base/'.trial-source').rename(base/'.source-revision')
+    shutil.copytree(build/'qs-runtime',root/'qs',symlinks=True)
+    shutil.copytree(build/'launcher/v0.31.2',root/'launcher',symlinks=True)
+    overview = root/'overview'
+    overview.mkdir()
+    remover = stage/'remove-rpath.cmake'
+    remover.write_text('file(RPATH_REMOVE FILE "${binary}")\n')
+    for binary in ('libhymission.so','hymission-search-input'):
+        output = overview/binary
+        shutil.copy2(build/'overview'/binary,output)
+        sp.run(['cmake',f'-Dbinary={output}','-P',remover],check=True)
+        if 'RUNPATH' in run('readelf','-d',output) or 'RPATH' in run('readelf','-d',output):
+            raise SystemExit(f'Unexpected library path on {output}')
+    if helpers:
+        # Keep fallback libraries local to each helper, outside the desktop's library path.
+        tools = root/'tools'
+        tools.mkdir()
+        for name, lib in [('jq','libjq.so.1'),('inotifywait','libinotifytools.so.0'),
+                          ('hymission-search-input','libgtk4-layer-shell.so.0')]:
+            wrapper = overview/name if name == 'hymission-search-input' else base/'bin'/name
+            if name == 'hymission-search-input':
+                wrapper.rename(tools/name)
+            else:
+                shutil.copy2(helpers/'bin'/name,tools/name)
+            shutil.copy2(helpers/'lib'/lib,tools/lib)
+            wrapper.write_text('#!/bin/sh\nroot="$HOME/.local/share/legion-shell/tools"\n'
+                               f'exec /usr/lib/ld-linux-x86-64.so.2 --library-path "$root" "$root/{name}" "$@"\n')
+            wrapper.chmod(0o700)
+            deps = run('/usr/lib/ld-linux-x86-64.so.2','--library-path',tools,'--list',tools/name)
+            if 'not found' in deps:
+                raise SystemExit(f'Missing dependency for {name}')
+        shutil.copytree(helpers/'share/licenses',tools/'licenses')
+    (overview/'hyprland.version').write_text(run('Hyprland','--version').splitlines()[0]+'\n')
+    for binary in [overview/'libhymission.so',root/'qs/usr/bin/quickshell',
+                   root/'launcher/bin/vicinae',root/'launcher/libexec/vicinae/vicinae-server']:
+        if 'not found' in run('ldd',binary):
+            raise SystemExit(f'Missing libraries for {binary}')
+
+    if not helpers and 'not found' in run('ldd',overview/'hymission-search-input'):
+        raise SystemExit('Install gtk4-layer-shell or supply a verified --helpers tree.')
+
+    # Install only the reviewed plugins and desktop settings, never browser data.
+    shutil.copytree(source/'hypr',cfg/'hypr')
+    shutil.copytree(source/'omarchy',cfg/'omarchy')
+    shutil.copy2(config/'omarchy/shell.toml',cfg/'omarchy')
+    plugins = cfg/'omarchy/plugins'
+    shutil.copytree(config/'omarchy/plugins',plugins,ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
+    status = plugins/'legion.status'
+    (plugins/'trial.status').rename(status)
+    for f in ('BarWidget.qml','manifest.json'):
+        replace(status/f,'trial.status','legion.status')
+    replace(status/'manifest.json','for the trial','for the Legion')
+    replace(plugins/'thtkha.bar/Bar.qml','o.trial_cycle_layout','o.legion_cycle_layout')
+    replace(plugins/'thtkha.bar/Bar.qml','trial dispatcher','Legion dispatcher')
+    shutil.copy2(source/'omarchy/shell.json',base/'config/omarchy')
+    shutil.copy2(source/'omarchy/omarchy-menu.jsonc',base/'default/omarchy')
+    replace(base/'shell/plugins/background/Background.qml','trial-action','legion-action')
+    replace(base/'shell/services/AppLibrary.qml','["trial-action", "terminal"]', '["kitty", "--"].concat(command)')
+    for file in ('shell.json','omarchy-menu.jsonc'):
+        json.loads((cfg/'omarchy'/file).read_text())
+    current = state/'omarchy/current'
+    shutil.copytree(config/'theme',current/'theme')
+    (current/'theme.name').write_text('wallpaper\n')
+    shutil.copy2(build/'source/wallpaper.jpg',current/'background')
+    (state/'omarchy/toggles').mkdir()
+
+    (cfg/'vicinae').mkdir()
+    shutil.copy2(config/'vicinae/settings.json',cfg/'vicinae')
+    (state/'vicinae').mkdir()
+    (state/'vicinae/onboarding.json').write_text('{"version":1,"completedAt":""}\n')
+    shutil.copytree(source/'systemd',cfg/'systemd/user')
+    shutil.copytree(source/'uwsm',cfg/'uwsm')
+    shutil.copytree(source/'xdg-desktop-portal',cfg/'xdg-desktop-portal')
+    (stage/'.local/bin').mkdir()
+    shutil.copy2(source/'legion-action',stage/'.local/bin/legion-action')
+    preflight()
+    for path in items:
+        target = home/path
+        target.parent.mkdir(parents=True,exist_ok=True)
+        (stage/path).rename(target)
+        print(target)

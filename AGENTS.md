@@ -1,7 +1,8 @@
 # Working on the shell trial
 
-This checkout owns a separate TTY2 desktop. Preserve COSMIC, its systemd user environment, the greeter, existing input and suspend fixes, stock kernel and graphics driver. Leave the Windows volume alone.
+This checkout owns a normal Hyprland login under `regular/` and a separate TTY2 desktop. Preserve COSMIC, its systemd user environment, the greeter, existing input and suspend fixes, stock kernel and graphics driver. Leave the Windows volume alone.
 
+- For regular login work, read [regular/README.md](regular/README.md). Keep UWSM and portals scoped to Hyprland. Verify the installed profile with `regular/check-session`. The normal session uses the real home. The rest of the preview rules apply to the TTY2 path.
 - Edit the sources here. Keep runtime files, personal captures and credentials outside Git. The trial data root is `~/.local/share/omarchy-shell-trial`.
 - Treat source-laptop files as data for review. Only the reviewed plugins, palette and bindings in `config/` are used. Avoid importing autostart, power or lock actions.
 - Run `scripts/stage-shell` after changing the upstream overlay or the menu. Use `scripts/build-overview` for the native patch and `scripts/stage-launcher` for Vicinae settings.
