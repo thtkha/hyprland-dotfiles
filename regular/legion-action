@@ -20,6 +20,13 @@ has_overview() {
     hyprctl -j plugin list | jq -e 'any(.[]; .name | ascii_downcase == "hymission")' >/dev/null
 }
 message() { hyprctl notify -1 4500 'rgb(ebf1c3)' "$1" >/dev/null; }
+panel_backlight() {
+    # In hybrid mode the NVIDIA backlight can exist without driving the panel.
+    local dir
+    for dir in /sys/class/backlight/amdgpu_bl* /sys/class/backlight/*; do
+        if [[ -r $dir/brightness ]]; then printf '%s\n' "$dir"; return; fi
+    done
+}
 
 case "${1:-}" in
     start)
@@ -42,6 +49,12 @@ case "${1:-}" in
         fi
         ;;
     shell-service)
+        LEGION_PANEL_BACKLIGHT=$(panel_backlight)
+        export LEGION_PANEL_BACKLIGHT
+        export LEGION_HYPRSUNSET=/usr/bin/hyprsunset
+        if [[ ! -x $LEGION_HYPRSUNSET ]]; then
+            export LEGION_HYPRSUNSET="$root/tools/hyprsunset"
+        fi
         # The bar needs an explicit PipeWire path. Leave isolated sessions without audio alone.
         if [[ -z ${PIPEWIRE_RUNTIME_DIR:-} && -S "$XDG_RUNTIME_DIR/pipewire-0" ]]; then
             export PIPEWIRE_RUNTIME_DIR="$XDG_RUNTIME_DIR"
@@ -50,11 +63,19 @@ case "${1:-}" in
         export QML_IMPORT_PATH="$root/qs/usr/lib/qt6/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
         exec "$root/qs/usr/bin/quickshell" -n -p "$OMARCHY_PATH/shell"
         ;;
+    night-light) ipc legion.nightlight toggle ;;
     launcher-service)
         export QT_QPA_PLATFORM=wayland
         exec "$vicinae" server --no-extension-runtime --config "$cfg/vicinae/settings.json"
         ;;
     terminal) exec /usr/bin/kitty --directory "$HOME" ;;
+    wifi|bluetooth) ipc legion.links "$1" ;;
+    audio) ipc shell summon thtkha.audio '{}' ;;
+    displays)
+        export PATH="$root/qs/usr/bin:$PATH"
+        export QML_IMPORT_PATH="$root/qs/usr/lib/qt6/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
+        exec "$root/panorama/bin/panorama" "${@:2}"
+        ;;
     launcher) "$vicinae" toggle || ipc shell toggle omarchy.menu '{}' ;;
     menu) ipc shell toggle omarchy.menu '{}' ;;
     bar)
@@ -75,10 +96,9 @@ case "${1:-}" in
     brightness)
         change=${2:?Missing brightness step}
         case $change in +5%|5%-) ;; *) exit 2 ;; esac
-        for light in /sys/class/backlight/amdgpu_bl*; do
-            if [[ -d $light ]]; then exec brightnessctl -d "${light##*/}" -n 1 set "$change"; fi
-        done
-        exec brightnessctl -c backlight -n 1 set "$change"
+        light=$(panel_backlight)
+        [[ -n $light ]] || exit 1
+        exec brightnessctl -d "${light##*/}" --min-value=1 set "$change"
         ;;
     overview)
         if has_overview; then hyprctl dispatch 'function() hl.plugin.hymission.toggle() end'

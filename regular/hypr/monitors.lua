@@ -1,0 +1,1 @@
+-- Panorama writes saved layouts below. Unconfigured displays use the defaults in hyprland.lua.

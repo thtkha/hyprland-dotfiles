@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "legion.feedback",
+  "name": "Hardware feedback",
+  "version": "1.0.0",
+  "description": "On-screen levels and modes for the Legion",
+  "kinds": ["service"],
+  "keepLoaded": true,
+  "entryPoints": { "service": "Service.qml" }
+}

@@ -1,12 +1,24 @@
-# Legion Hyprland and Quickshell
+# Hyprland dotfiles
 
-For the normal desktop choose **Hyprland (uwsm-managed)** in COSMIC Greeter. See [regular login, shortcuts and troubleshooting](regular/README.md). The TTY2 setup below remains isolated.
+My Hyprland desktop on an Arch Linux Legion, with a custom Quickshell topbar and controls.
 
-# Omarchy shell trial
+For the daily desktop, choose **Hyprland (uwsm-managed)** at the COSMIC login screen. See the [regular setup, shortcuts and troubleshooting](regular/README.md).
+
+## What runs the desktop
+
+| Component | Role | Configuration |
+| --- | --- | --- |
+| Hyprland | Compositor and window manager. It arranges windows and workspaces, handles shortcuts and gestures, and sets monitor layouts and animations. | [regular/hypr/](regular/hypr/) |
+| Quickshell | Runs the Qt/QML shell that draws the topbar, wallpaper, desktop menu and popups for Bluetooth, Wi-Fi, sound and battery. This setup adapts the Omarchy shell and adds local widgets. | [Shell layout](regular/omarchy/shell.json), [widgets](config/omarchy/plugins/), [Bluetooth panel](regular/BluetoothPanel.qml) |
+| Vicinae and HyMission | Vicinae opens application search with Super. The HyMission plugin shows the workspace overview with Super + Tab. | [Launcher settings](config/vicinae/), [overview build](scripts/build-overview) |
+
+The [source and license notes](docs/port.md#sources-and-rebuilds) list the pinned upstream components. The project keeps generated runtimes and personal session data outside Git.
+
+## TTY2 preview
 
 A local Hyprland session for trying the other laptop’s desktop on stock Arch Linux. The bar, menu and workspaces use the Omarchy 4.6.1 shell. COSMIC stays on its original virtual terminal. The trial runs from a separate home and D-Bus session.
 
-## Try it on this machine
+### Try it on this machine
 
 1. Switch to **TTY2** with **Ctrl + Left Alt + F2**. On the Monka 3067, hold **Ctrl + Left Alt + Fn** and tap **2**.
 2. Log in as your regular user and run `~/.local/bin/omarchy-trial`.
@@ -15,7 +27,7 @@ A local Hyprland session for trying the other laptop’s desktop on stock Arch L
 
 **Keep this preview attended.** It has no locker or idle lock. Super + L displays a warning. Exiting stops applications launched from the preview, including their detached children. The terminal starts in `~/.local/share/omarchy-shell-trial/home` on the host. Its Pictures folder holds region captures.
 
-## Apps and profiles
+### Apps and profiles
 
 The preview has its own persistent home. **Google Chrome (Trial profile)** opens a separate browser profile. Bookmarks, history, extensions and signed-in accounts from the regular desktop stay there. This is expected. Avoid signing into personal accounts in the preview, which has a private session bus without the normal keyring. Close apps normally before exiting.
 
@@ -23,7 +35,7 @@ Vicinae and apps launched from it can use the network, including localhost for C
 
 For an eventual daily login, see [the profile and keyring checks](docs/port.md#daily-login-checks). This launcher always stays a preview.
 
-## Controls
+### Controls
 
 Kitty uses a private [COSMIC Dark profile](config/kitty/kitty.conf) with a hidden tab bar. Ctrl + Shift + T opens a separate window. The trial copies the profile to its own home on first use and preserves later edits.
 
@@ -50,7 +62,7 @@ Kitty uses a private [COSMIC Dark profile](config/kitty/kitty.conf) with a hidde
 
 [Full bindings](config/hypr/hyprland.lua) · [Gestures](config/hypr/input.lua) · [Animations](config/hypr/looknfeel.lua) · [Porting notes](docs/port.md)
 
-## Build or test
+### Build or test
 
 For the configured machine, `bin/omarchy-trial --check` validates the Lua profile. Run `tests/verify-host` from COSMIC to exercise the shell in a private virtual KWin session and compare selected host settings before and after. Neither command switches virtual terminals.
 
@@ -66,7 +78,7 @@ Setup needs current Arch sync databases and keyring, base development tools, CMa
 
 If a Qt update causes a version mismatch, close the preview, move the generated `qs-runtime` and `qs-build` directories under the trial data directory aside, then rerun setup. The plugin build checks the Hyprland commit. Review the pin and rebuild both together if Arch moves ahead.
 
-## Data and removal
+### Data and removal
 
 All generated files live under `~/.local/share/omarchy-shell-trial/`. The Git tree contains the reviewed configuration and build scripts. Keep the private profile, wallpaper, screenshots, package archives, and binaries outside Git. A new clone uses a dark gradient until a local JPEG is present at `source/wallpaper.jpg` before the first launch.
 

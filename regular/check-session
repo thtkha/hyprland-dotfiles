@@ -1,10 +1,12 @@
 #!/usr/bin/python3 -IB
 """Preflight the installed normal profile on an isolated Wayland socket."""
 from pathlib import Path
+from contextlib import ExitStack
 import ctypes
 import json
 import os
 import runpy
+import secrets
 import shutil
 import subprocess as sp
 import tempfile
@@ -85,8 +87,82 @@ def check(rd, home, log):
     wait_for(lambda: shell('ping')=='ok','Quickshell IPC')
     wait_for(lambda: layer('omarchy-bar') and layer('omarchy-background'),'bar and wallpaper')
     ids={p['id'] for p in json.loads(shell('listPlugins'))}
-    assert {'thtkha.bar','thtkha.media','thtkha.audio','thtkha.tray','legion.status'} <= ids, ids
-    print('ok  all five local plugins discovered')
+    assert {'thtkha.bar','thtkha.media','thtkha.audio','thtkha.tray','legion.status','legion.feedback'} <= ids, ids
+    print('ok  local plugins discovered')
+    # Render a sample level on the private display without changing any hardware.
+    def osd(*args):
+        return cmd(root/'qs/usr/bin/qs','ipc','-n','-p',root/'omarchy/shell','call','--','osd',*args)
+    wait_for(lambda: osd('state')=='closed', 'hardware feedback ready')
+    osd('show',json.dumps(dict(icon='keyboard',value=1,max=2,progressText='Low')))
+    wait_for(lambda: osd('state')=='open' and layer('omarchy-osd'), 'keyboard level visible')
+    wait_for(lambda: osd('state')=='closed' and not layer('omarchy-osd'), 'hardware feedback dismissed')
+    # The disposable home has no warmth preference. Test only this compositor.
+    def light(method):
+        return cmd(root/'qs/usr/bin/qs','ipc','-n','-p',root/'omarchy/shell','call','legion.nightlight',method)
+    wait_for(lambda: not json.loads(light('status'))['active'], 'night light initially off')
+    cmd(action,'night-light')
+    wait_for(lambda: cmd('hyprctl','hyprsunset','temperature')=='4000', 'night light at 4000 K')
+    light('warmer')
+    wait_for(lambda: cmd('hyprctl','hyprsunset','temperature')=='3750', 'night light adjustment')
+    cmd(action,'night-light')
+    wait_for(lambda: not json.loads(light('status'))['active'], 'night light switched off')
+    # Exercise the installed bar on the isolated seat, even with no system bus or audio.
+    (rd/'trial-display').write_text(f'{display.name}\n{sock.parent.name}\n')
+    def send(*args):
+        return cmd('env','TRIAL_MODE=smoke',repo/'tests/input',*args)
+    def click(icon,button='click'):
+        right = [w for w in json.loads(shell('debugBarGeometry')) if w['visible'] and w['section']=='right']
+        links, system = sorted((w for w in right if w['id']=='legion.status'), key=lambda w: w['x'])
+        audio, = (w for w in right if w['id']=='thtkha.audio')
+        x = {'bluetooth':links['x']+links['width']//4,'wifi':links['x']+links['width']*3//4,
+             'audio':audio['x']+audio['width']//2,'monitor':system['x']+13}[icon]
+        monitor, = hp('monitors')
+        send(button,str(x),str(links['height']//2),str(round(monitor['width']/monitor['scale'])),
+             str(round(monitor['height']/monitor['scale'])))
+    def link_state():
+        return cmd(root/'qs/usr/bin/qs','ipc','-n','-p',root/'omarchy/shell','call','legion.links','state')
+    def popup():
+        return layer('omarchy-keyboard-panel')
+    def check_link(name):
+        wait_for(lambda: popup() and link_state()==name, 'in-bar '+name+' panel', 4)
+    click('wifi','right-click')
+    check_link('status')
+    click('wifi')
+    check_link('wifi')
+    click('bluetooth')
+    check_link('bluetooth')
+    click('audio')
+    wait_for(lambda: popup() and link_state()=='closed','audio takes over from Bluetooth')
+    send('Escape')
+    wait_for(lambda: not popup(), 'Escape dismisses audio')
+    click('audio')
+    wait_for(popup,'speaker opens audio')
+    click('audio')
+    wait_for(lambda: not popup(), 'speaker closes audio')
+    click('monitor','right-click')
+    wait_for(popup, 'system status opened from monitor icon')
+    click('wifi')
+    check_link('wifi')
+    click('wifi')
+    wait_for(lambda: not popup(), 'second Wi-Fi click closes the panel')
+    for page in ('bluetooth','wifi'):
+        cmd(action,page)
+        check_link(page)
+        send('Escape')
+        wait_for(lambda: not popup(), 'Escape dismisses '+page)
+    assert not hp('clients'), 'A quick control opened an application window'
+    # Exercise the editor on the private socket without applying a layout.
+    assert any(b['description']=='Display settings' for b in hp('binds'))
+    start('displays',action,'displays')
+    wait_for(lambda: any(c['title']=='Panorama' for c in hp('clients')), 'Panorama window')
+    def display_ready():
+        # The launcher resolves its own path through the disposable home's symlink.
+        state = json.loads(cmd(root/'qs/usr/bin/qs','-p',(root/'panorama').resolve(),'ipc','call','panorama','state'))
+        return (state['persist']['configState']=='loaded' and not state['errors']
+                and {m['name'] for m in state['draft']} == {m['name'] for m in hp('monitors')})
+    wait_for(display_ready, 'display editor reads outputs and monitors.lua')
+    cmd(action,'displays','--quit')
+    wait_for(lambda: not any(c['title']=='Panorama' for c in hp('clients')), 'display editor closed')
     wait_for(lambda: 'success' in cmd(root/'launcher/bin/vicinae','ping').lower(), 'Vicinae ready')
     cmd(action,'menu')
     wait_for(lambda: layer('omarchy-menu'), 'desktop menu visible')
@@ -98,10 +174,15 @@ def check(rd, home, log):
     wait_for(lambda: 'onlocklocked' in (log/'lock.log').read_text(errors='replace').lower(), 'private screen lock received lock event', 6)
     # The entire test seat is torn down without injecting keys or authenticating.
 
-with tempfile.TemporaryDirectory(dir=os.environ['XDG_RUNTIME_DIR'],prefix='') as name, tempfile.TemporaryDirectory() as testhome:
+# Leave room for hypr/<full instance signature>/.hyprsunset.sock in sun_path.
+with ExitStack() as cleanup:
+    runtime = Path(os.environ['XDG_RUNTIME_DIR'])/secrets.token_hex(3)
+    runtime.mkdir(mode=0o700)
+    cleanup.callback(shutil.rmtree, runtime)
+    testhome = cleanup.enter_context(tempfile.TemporaryDirectory())
     logs = Path(tempfile.mkdtemp(prefix='legion-check-',dir=source/'.local/state'))
     print('Logs',logs,flush=True)
     try:
-        check(Path(name),Path(testhome),logs)
+        check(runtime,Path(testhome),logs)
     finally:
         tools['reap_children']()

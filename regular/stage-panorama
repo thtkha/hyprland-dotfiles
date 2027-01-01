@@ -1,0 +1,28 @@
+#!/usr/bin/bash
+# Prepare the standalone monitor editor for the regular login only.
+set -euo pipefail
+umask 077
+here=$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")
+build="${TRIAL_ROOT:-$HOME/.local/share/omarchy-shell-trial}"
+rev=6eb103397f8257d931d3e87c64226cc00e0f28ac
+mkdir -p "$build"
+work=$(mktemp -d "$build/.panorama.XXXXXXXX")
+trap 'find "$work" -depth -delete' EXIT
+git init -q "$work/source"
+cd "$work/source"
+git fetch -q --depth=1 https://github.com/arashonfire/panorama.git "$rev"
+git checkout -q --detach "$rev"
+git apply "$here/panorama-scale.patch"
+# We launch standalone, without Omarchy's optional menu extension template.
+if command -v node >/dev/null; then
+    env -u OMARCHY_PATH node --test tests/*.test.js
+fi
+printf '%s\n' "$rev" > .source-revision
+mkdir "$work/app"
+cp -a LICENSE README.md .source-revision bin lib services ui shell.qml Panorama.qml manifest.json "$work/app/"
+# Only replace a previous staged build, never a user's installed settings.
+if [[ -e "$build/panorama" ]]; then
+    [[ -f "$build/panorama/.source-revision" ]] || exit 1
+    mv "$build/panorama" "$work/previous"
+fi
+mv "$work/app" "$build/panorama"

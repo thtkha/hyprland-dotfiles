@@ -13,6 +13,10 @@
           "verticalFormat": "HH\n—\nmm"
         },
         {
+          "id": "legion.status",
+          "group": "nightlight"
+        },
+        {
           "id": "omarchy.elsewhen",
           "cities": [
             {
@@ -66,7 +70,8 @@
           "group": "links"
         },
         {
-          "id": "thtkha.audio"
+          "id": "thtkha.audio",
+          "quickControls": true
         },
         {
           "id": "legion.status",
@@ -84,6 +89,9 @@
   "plugins": [
     {
       "id": "thtkha.media"
+    },
+    {
+      "id": "legion.feedback"
     }
   ],
   "disabledPlugins": [

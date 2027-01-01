@@ -19,7 +19,8 @@ config = source.parent/'config'
 home = Path.home()
 build = home/'.local/share/omarchy-shell-trial'
 dest = Path('.local/share/legion-shell')
-items = [dest, Path('.local/bin/legion-action'), Path('.config/hypr'),
+display_entry = Path('.local/share/applications/legion-displays.desktop')
+items = [dest, Path('.local/bin/legion-action'), display_entry, Path('.config/hypr'),
          Path('.config/omarchy'), Path('.config/uwsm/env-hyprland'),
          Path('.config/xdg-desktop-portal/hyprland-portals.conf'),
          Path('.local/state/omarchy'), Path('.config/vicinae/settings.json'),
@@ -30,12 +31,16 @@ def run(*args):
     return sp.check_output(args, text=True).strip()
 
 def preflight():
+    if not (build/'panorama/bin/panorama').is_file():
+        raise SystemExit('Run regular/stage-panorama before installing the regular login.')
     for path in items:
         target = home/path
         if target.is_symlink() or target.exists() or not target.resolve().is_relative_to(home):
             raise SystemExit(f'Existing or redirected path, review manually: {target}')
     if not helpers and not all(shutil.which(n) for n in ('jq','inotifywait')):
         raise SystemExit('Install jq and inotify-tools or supply a verified --helpers tree.')
+    if not os.access('/usr/bin/hyprsunset',os.X_OK) and not (helpers and (helpers/'bin/hyprsunset').is_file()):
+        raise SystemExit('Install hyprsunset or include it in the verified --helpers tree.')
     if run('qmake6','-query','QT_VERSION') != (build/'qs-runtime/qt-version').read_text().strip():
         raise SystemExit('Rebuild Quickshell for the installed Qt first.')
     sp.run(['cmp',build/'runtime/usr/bin/Hyprland','/usr/bin/Hyprland'],check=True)
@@ -59,6 +64,10 @@ with tempfile.TemporaryDirectory(prefix='.legion-install-', dir=home) as tmp:
     shutil.copytree(build/'omarchy',base)
     (base/'.trial-source').rename(base/'.source-revision')
     shutil.copytree(build/'qs-runtime',root/'qs',symlinks=True)
+    shutil.copytree(build/'panorama',root/'panorama')
+    (stage/display_entry).parent.mkdir(parents=True,exist_ok=True)
+    shutil.copy2(source/display_entry.name,stage/display_entry)
+    replace(stage/display_entry,'Exec=legion-action',f'Exec="{home}/.local/bin/legion-action"')
     shutil.copytree(build/'launcher/v0.31.2',root/'launcher',symlinks=True)
     overview = root/'overview'
     overview.mkdir()
@@ -88,6 +97,8 @@ with tempfile.TemporaryDirectory(prefix='.legion-install-', dir=home) as tmp:
             deps = run('/usr/lib/ld-linux-x86-64.so.2','--library-path',tools,'--list',tools/name)
             if 'not found' in deps:
                 raise SystemExit(f'Missing dependency for {name}')
+        if not os.access('/usr/bin/hyprsunset',os.X_OK):
+            shutil.copy2(helpers/'bin/hyprsunset',tools/'hyprsunset')
         shutil.copytree(helpers/'share/licenses',tools/'licenses')
     (overview/'hyprland.version').write_text(run('Hyprland','--version').splitlines()[0]+'\n')
     for binary in [overview/'libhymission.so',root/'qs/usr/bin/quickshell',
@@ -104,16 +115,34 @@ with tempfile.TemporaryDirectory(prefix='.legion-install-', dir=home) as tmp:
     shutil.copy2(config/'omarchy/shell.toml',cfg/'omarchy')
     plugins = cfg/'omarchy/plugins'
     shutil.copytree(config/'omarchy/plugins',plugins,ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
+    shutil.copytree(source/'legion.feedback',plugins/'legion.feedback')
     status = plugins/'legion.status'
     (plugins/'trial.status').rename(status)
     for f in ('BarWidget.qml','manifest.json'):
         replace(status/f,'trial.status','legion.status')
-    replace(status/'manifest.json','for the trial','for the Legion')
+    for file in ('PowerPanel.qml','NightLight.qml','WifiPanel.qml','BluetoothPanel.qml','LinkControls.qml'):
+        shutil.copy2(source/file,status)
+    with (status/'qmldir').open('a') as module:
+        module.write('singleton NightLight 1.0 NightLight.qml\n')
+        module.write('singleton LinkControls 1.0 LinkControls.qml\n')
+    replace(status/'manifest.json','Read-only network, Bluetooth, display and battery status for the trial',
+            'Network, Bluetooth, displays, battery and power modes for the Legion')
     replace(plugins/'thtkha.bar/Bar.qml','o.trial_cycle_layout','o.legion_cycle_layout')
     replace(plugins/'thtkha.bar/Bar.qml','trial dispatcher','Legion dispatcher')
     shutil.copy2(source/'omarchy/shell.json',base/'config/omarchy')
     shutil.copy2(source/'omarchy/omarchy-menu.jsonc',base/'default/omarchy')
     replace(base/'shell/plugins/background/Background.qml','trial-action','legion-action')
+    # On a fractional-scale panel, writing focusConfirmed while evaluating
+    # scaleReady recursively triggers the same binding on each popup.
+    replace(base/'shell/Ui/OverlayWindow.qml','if (strictReady) focusConfirmed = true',
+            'if (strictReady) Qt.callLater(function() { if (window.strictReady) window.focusConfirmed = true })')
+    # Compact hardware feedback without shrinking the bar, menus or other overlays.
+    osd = base/'shell/plugins/osd/Osd.qml'
+    replace(osd,'Style.space(16)','Style.space(9)')  # padding and gap
+    replace(osd,'Style.space(142)','Style.space(100)')
+    replace(osd,'Style.font.displayLarge','Style.font.display')
+    replace(osd,'Style.font.title','Style.font.subtitle')
+    replace(osd,'Math.max(Style.space(6), Style.spacing.sm)','Style.space(5)')
     replace(base/'shell/services/AppLibrary.qml','["trial-action", "terminal"]', '["kitty", "--"].concat(command)')
     for file in ('shell.json','omarchy-menu.jsonc'):
         json.loads((cfg/'omarchy'/file).read_text())

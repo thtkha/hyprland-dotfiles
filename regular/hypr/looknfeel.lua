@@ -52,6 +52,13 @@ hl.window_rule({
   focus_on_activate = true,
 })
 
+-- Keep the display in its current color mode when Chrome enters or leaves fullscreen.
+hl.window_rule({
+  name = "legion-chrome-stable-color",
+  match = { class = "^google-chrome$" },
+  no_auto_hdr = true,
+})
+
 hl.curve("systemSpring", { type = "spring", mass = 1.6, stiffness = 800, dampening = 68 })
 hl.curve("firmFade", { type = "bezier", points = { { 0.23, 1 }, { 0.32, 1 } } })
 hl.curve("easeOutQuint", { type = "bezier", points = { { 0.23, 1 }, { 0.32, 1 } } })

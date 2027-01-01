@@ -30,6 +30,11 @@ def percentage(value, maximum):
     return max(0, min(100, round(100 * value / maximum)))
 
 
+def micro_units(source, name):
+    value = integer(source / name)
+    return value / 1_000_000 if value is not None and value >= 0 else None
+
+
 def battery():
     supplies = sorted((SYS / "power_supply").glob("*"))
     ac = any(
@@ -38,11 +43,22 @@ def battery():
         for source in supplies
     )
     for source in supplies:
-        if read(source / "type") != "Battery" or read(source / "present") == "0":
+        if (read(source / "type") != "Battery" or read(source / "present") == "0"
+                or read(source / "scope") == "Device"):
             continue
         level = percentage(integer(source / "capacity"), 100)
         if level is not None:
-            return {"level": level, "status": read(source / "status"), "external": ac}
+            modes = read(source / "charge_types").split()
+            mode = next((m[1:-1] for m in modes if m.startswith("[") and m.endswith("]")), "")
+            return {
+                "level": level, "status": read(source / "status"), "external": ac,
+                "watts": micro_units(source, "power_now"),
+                "volts": micro_units(source, "voltage_now"),
+                "energy": micro_units(source, "energy_now"),
+                "full": micro_units(source, "energy_full"),
+                "cycles": integer(source / "cycle_count"),
+                "chargeMode": mode.replace("_", " "),
+            }
     return None
 
 

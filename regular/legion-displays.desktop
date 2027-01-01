@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Display Settings (Panorama)
+Comment=Arrange monitors and set resolution, refresh rate, scaling and profiles
+Exec=legion-action displays
+Icon=video-display
+NotShowIn=COSMIC;
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=monitors;screens;display;scale;mirror;refresh;resolution;

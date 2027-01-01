@@ -169,7 +169,7 @@ static void sync_pointer(struct wl_display *display) {
 }
 
 static void send_pointer(struct wl_display *display, struct seat_protocols *protocols,
-                         char **args, int drag) {
+                         char **args, int drag, uint32_t button) {
     if (!protocols->pointer)
         fail("The private compositor does not advertise virtual pointer support");
     uint32_t x = dimension(args[0]);
@@ -192,7 +192,7 @@ static void send_pointer(struct wl_display *display, struct seat_protocols *prot
     zwlr_virtual_pointer_v1_motion_absolute(pointer, milliseconds(), x, y, width, height);
     zwlr_virtual_pointer_v1_frame(pointer);
     sync_pointer(display);
-    zwlr_virtual_pointer_v1_button(pointer, milliseconds(), BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+    zwlr_virtual_pointer_v1_button(pointer, milliseconds(), button, WL_POINTER_BUTTON_STATE_PRESSED);
     zwlr_virtual_pointer_v1_frame(pointer);
     sync_pointer(display);
     if (drag) {
@@ -200,16 +200,17 @@ static void send_pointer(struct wl_display *display, struct seat_protocols *prot
         zwlr_virtual_pointer_v1_frame(pointer);
         sync_pointer(display);
     }
-    zwlr_virtual_pointer_v1_button(pointer, milliseconds(), BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+    zwlr_virtual_pointer_v1_button(pointer, milliseconds(), button, WL_POINTER_BUTTON_STATE_RELEASED);
     zwlr_virtual_pointer_v1_frame(pointer);
     zwlr_virtual_pointer_v1_destroy(pointer);
 }
 
 int main(int argc, char **argv) {
     int click = argc == 7 && !strcmp(argv[2], "click");
+    int right_click = argc == 7 && !strcmp(argv[2], "right-click");
     int drag = argc == 9 && !strcmp(argv[2], "drag");
-    if ((argc != 3 && !click && !drag) || argv[1][0] != '/')
-        fail("Usage: tests/input KEY[+KEY…] | click X Y WIDTH HEIGHT | drag X1 Y1 X2 Y2 WIDTH HEIGHT");
+    if ((argc != 3 && !click && !right_click && !drag) || argv[1][0] != '/')
+        fail("Usage: tests/input KEY[+KEY…] | click|right-click X Y WIDTH HEIGHT | drag X1 Y1 X2 Y2 WIDTH HEIGHT");
 
     struct wl_display *display = wl_display_connect(argv[1]);
     if (!display)
@@ -221,8 +222,8 @@ int main(int argc, char **argv) {
     if (wl_display_roundtrip(display) < 0 || !protocols.seat)
         fail("Could not discover the private Wayland seat");
 
-    if (click || drag)
-        send_pointer(display, &protocols, argv + 3, drag);
+    if (click || right_click || drag)
+        send_pointer(display, &protocols, argv + 3, drag, right_click ? BTN_RIGHT : BTN_LEFT);
     else
         send_keys(&protocols, argv[2]);
     int result = wl_display_roundtrip(display);

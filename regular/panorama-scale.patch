@@ -1,0 +1,62 @@
+diff --git a/lib/monitor.js b/lib/monitor.js
+index bda5573..f94d788 100644
+--- a/lib/monitor.js
++++ b/lib/monitor.js
+@@ -64,4 +64,4 @@ function logicalSize(mon) {
+   var scale = mon.scale > 0 ? mon.scale : 1;
+-  var w = mon.width / scale;
+-  var h = mon.height / scale;
++  var w = Math.round(mon.width / scale);
++  var h = Math.round(mon.height / scale);
+   return isRotated(mon.transform) ? { width: h, height: w } : { width: w, height: h };
+diff --git a/lib/scale.js b/lib/scale.js
+index 43c70a8..0a03d3a 100644
+--- a/lib/scale.js
++++ b/lib/scale.js
+@@ -12,2 +12,4 @@ var PRESETS = [1, 1.25, 4 / 3, 1.5, 1.6, 5 / 3, 1.75, 2, 2.25, 2.5, 3, 4];
+ function cleanStep(width, height, k) {
++  // The Legion login enables disable_scale_checks for this 150% panel mode.
++  if (width === 2560 && height === 1600 && k === 180) return true;
+   return k > 0 && (width * 120) % k === 0 && (height * 120) % k === 0;
+diff --git a/tests/draft.test.js b/tests/draft.test.js
+index edcab0e..f59ba41 100644
+--- a/tests/draft.test.js
++++ b/tests/draft.test.js
+@@ -154,3 +154,4 @@ test("validate", () => {
+     ["At least one display has to stay on without mirroring another."]);
+-  assert.match(D.validate([D.merge(edpCfg, { scale: 1.5 }), panoCfg])[0], /Scale 1\.5 doesn't divide 2560×1600 evenly; try 1\.6/);
++  assert.deepEqual(plain(D.validate([D.merge(edpCfg, { scale: 1.5 }), D.merge(panoCfg, { x: 1707 })])), []);
++  assert.match(D.validate([D.merge(edpCfg, { scale: 1.51 }), panoCfg])[0], /doesn't divide/);
+   assert.deepEqual(plain(D.validate([edpCfg, D.merge(panoCfg, { x: 1000 })])), ["eDP-1 and PANO-1 overlap."]);
+diff --git a/tests/monitor.test.js b/tests/monitor.test.js
+index dd0088d..0757249 100644
+--- a/tests/monitor.test.js
++++ b/tests/monitor.test.js
+@@ -45,2 +45,3 @@ test("groupModes sorts resolutions and refresh rates descending", () => {
+ test("logicalSize applies scale and rotation", () => {
++  assert.deepEqual(plain(M.logicalSize({ ...edp, scale: 1.5 })), { width: 1707, height: 1067 });
+   assert.deepEqual(plain(M.logicalSize(edp)), { width: 1600, height: 1000 });
+diff --git a/tests/scale.test.js b/tests/scale.test.js
+index f96ffb8..8784c5f 100644
+--- a/tests/scale.test.js
++++ b/tests/scale.test.js
+@@ -12,3 +12,3 @@ test("isValid: whole-pixel logical size in 1/120 steps", () => {
+   assert.equal(S.isValid(2560, 1600, 1.333333), true);
+-  assert.equal(S.isValid(2560, 1600, 1.5), false);
++  assert.equal(S.isValid(2560, 1600, 1.5), true);
+   assert.equal(S.isValid(1920, 1080, 1.5), true);
+@@ -19,3 +19,3 @@ test("isValid: whole-pixel logical size in 1/120 steps", () => {
+ test("nearest follows Hyprland's search", () => {
+-  assert.ok(close(S.nearest(2560, 1600, 1.5), 1.6));
++  assert.ok(close(S.nearest(2560, 1600, 1.5), 1.5));
+   assert.ok(close(S.nearest(1920, 1080, 1.33), 4 / 3));
+@@ -25,3 +25,3 @@ test("nearest follows Hyprland's search", () => {
+ test("presets keep only clean values", () => {
+-  assert.deepEqual(Array.from(S.presets(2560, 1600), (s) => +s.toFixed(3)), [1, 1.25, 1.333, 1.6, 1.667, 2, 2.5, 4]);
++  assert.deepEqual(Array.from(S.presets(2560, 1600), (s) => +s.toFixed(3)), [1, 1.25, 1.333, 1.5, 1.6, 1.667, 2, 2.5, 4]);
+   assert.deepEqual(Array.from(S.presets(1920, 1080), (s) => +s.toFixed(3)), [1, 1.25, 1.333, 1.5, 1.6, 1.667, 2, 2.5, 3, 4]);
+@@ -31,3 +31,3 @@ test("step walks clean scales and stops at the ends", () => {
+   assert.ok(close(S.step(2560, 1600, 1.6, 1), 5 / 3));
+-  assert.ok(close(S.step(2560, 1600, 1.6, -1), 4 / 3));
++  assert.ok(close(S.step(2560, 1600, 1.6, -1), 1.5));
+   assert.equal(S.step(2560, 1600, 4, 1), null);

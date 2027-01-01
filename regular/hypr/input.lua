@@ -29,6 +29,12 @@ hl.device({
   accel_profile = "flat",
 })
 
+-- LXDDZ USB receiver, pointer interface only.
+hl.device({
+  name = "lxddz-2.4g-wireless-device-1",
+  sensitivity = -0.30,
+})
+
 hl.gesture({ fingers = 4, direction = "horizontal", action = "workspace" })
 
 local focus_x, focus_y = 0, 0

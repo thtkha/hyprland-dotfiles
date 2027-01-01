@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
 import Quickshell.Services.Pipewire
@@ -8,6 +10,8 @@ BarWidget {
   id: root
   moduleName: "thtkha.audio"
 
+  readonly property bool quickControls: root.setting("quickControls", false) === true
+  readonly property var opened: quickControls ? panel.open : undefined
   readonly property var sink: Quickshell.env("PIPEWIRE_RUNTIME_DIR") ? Pipewire.defaultAudioSink : null
   readonly property var output: sink && sink.ready ? sink.audio : null
   readonly property string deviceName: sink ? (sink.description || sink.name) : ""
@@ -15,12 +19,25 @@ BarWidget {
   readonly property bool muted: output ? output.muted : false
   property real wheelRemainder: 0
   onSinkChanged: wheelRemainder = 0
+  onQuickControlsChanged: if (!quickControls) close()
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
   // Follow the current output without tracking input devices or app streams.
   PwObjectTracker { objects: root.sink ? [root.sink] : [] }
+
+  function open() {
+    if (quickControls) panel.open = true
+  }
+
+  function close() {
+    panel.open = false
+  }
+
+  function closeForPopoutSwitch() {
+    close()
+  }
 
   function outputIcon() {
     // Same speaker glyphs as the source laptop's audio widget.
@@ -48,15 +65,22 @@ BarWidget {
     fixedWidth: root.vertical ? root.barSize : contents.implicitWidth + Style.space(14)
     fixedHeight: root.vertical ? Style.bar.iconSlot : root.barSize
     dimmed: !root.output
-    pressable: !!root.output
-    pressFeedbackButtons: root.output ? Qt.RightButton : Qt.NoButton
-    tooltipText: root.output
-      ? root.deviceName + "\n" + (root.muted ? "Muted · " : "") + root.volumePercent + "%"
-        + "\nScroll to adjust · Right-click to mute or unmute"
-      : "Audio output unavailable"
+    pressable: root.quickControls || !!root.output
+    pressFeedbackButtons: (root.quickControls ? Qt.LeftButton : Qt.NoButton)
+      | (root.output ? Qt.RightButton : Qt.NoButton)
+    tooltipText: (root.output
+        ? root.deviceName + "\n" + (root.muted ? "Muted · " : "") + root.volumePercent + "%"
+          + "\nScroll to adjust · Right-click to mute or unmute"
+        : "Audio output unavailable")
+      + (root.quickControls ? "\nClick for audio controls" : "")
 
     onPressed: function(button) {
-      if (button === Qt.RightButton && root.output) root.output.muted = !root.muted
+      if (button === Qt.LeftButton && root.quickControls) {
+        if (root.opened) root.close()
+        else root.open()
+      } else if (button === Qt.RightButton && root.output) {
+        root.output.muted = !root.muted
+      }
     }
 
     onWheelMoved: delta => root.adjustVolume(delta)
@@ -85,6 +109,34 @@ BarWidget {
         font.family: button.fontFamily
         font.pixelSize: Style.font.body
         renderType: Text.NativeRendering
+      }
+    }
+  }
+
+  KeyboardPanel {
+    id: panel
+    anchorItem: button
+    owner: root
+    bar: root.bar
+    focusTarget: panel.loadedContent
+    contentWidth: panel.fittedContentWidth(Style.space(376))
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(502))
+
+    content: PanelKeyCatcher {
+      implicitHeight: controls.implicitHeight
+      onMoveRequested: function(dx, dy) { controls.move(dx, dy) }
+      onActivateRequested: controls.activate()
+      onCloseRequested: root.close()
+      onTabRequested: function(direction) {
+        if (root.bar) root.bar.switchPanelFrom(root, direction)
+      }
+
+      AudioPanel {
+        id: controls
+        anchors.fill: parent
+        opened: panel.open
+        bar: root.bar
+        outputNode: root.sink
       }
     }
   }
