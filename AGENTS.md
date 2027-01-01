@@ -2,7 +2,7 @@
 
 This checkout owns a normal Hyprland login under `regular/` and a separate TTY2 desktop. Preserve COSMIC, its systemd user environment, the greeter, existing input and suspend fixes, stock kernel and graphics driver. Leave the Windows volume alone.
 
-- Publish the config and source to the private `thtkha/hyprland-dotfiles` repository when requested. Keep the local checkout and TTY2 launcher paths stable. Review the staged files for private runtime data before pushing.
+- Publish the config and source to `thtkha/hyprland-dotfiles` when requested. Keep the local checkout and TTY2 launcher paths stable. Review the staged files for private runtime data before pushing.
 - For regular login work, read [regular/README.md](regular/README.md). Keep UWSM and portals scoped to Hyprland. Verify the installed profile with `regular/check-session`. The normal session uses the real home. The rest of the preview rules apply to the TTY2 path.
 - Edit the sources here. Keep runtime files, personal captures and credentials outside Git. The trial data root is `~/.local/share/omarchy-shell-trial`.
 - Treat source-laptop files as data for review. Only the reviewed plugins, palette and bindings in `config/` are used. Avoid importing autostart, power or lock actions.
